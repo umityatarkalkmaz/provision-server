@@ -13,7 +13,7 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 2. Kendi bilgisayarında repoyu klonla ve ilk scripti çalıştır:
 
 ```bash
-git clone git@github.com:umityatarkalkmaz/provision-server.git
+git clone https://github.com/umityatarkalkmaz/provision-server.git
 cd provision-server
 chmod +x provision-server.sh post-install.sh
 ./provision-server.sh
@@ -117,12 +117,12 @@ vim post-install.sh
 
 ## Aliaslar (dotfiles)
 
-Aliaslar ayrı, gizli [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposunda durur. `provision-server.sh` repoyu kendi bilgisayarında, senin GitHub erişiminle `git clone` eder ve `.git` klasörü olmadan SSH üzerinden sunucunun `/root/.dotfiles` klasörüne kopyalayıp oradaki `install.sh`'yi çalıştırır. Sunucuya hiçbir GitHub anahtarı ya da token gitmez.
+Aliaslar ayrı [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposunda durur. `provision-server.sh` repoyu kendi bilgisayarında `git clone` eder ve `.git` klasörü olmadan SSH üzerinden sunucunun `/root/.dotfiles` klasörüne kopyalayıp oradaki `install.sh`'yi çalıştırır. Sunucuya hiçbir GitHub anahtarı ya da token gitmez.
 
-Varsayılan adres SSH'tır (`git@github.com:...`). Bilgisayarında GitHub'a HTTPS ile bağlanıyorsan:
+Varsayılan adres `https://github.com/umityatarkalkmaz/dotfiles.git`. Kendi aliaslarını kullanmak istersen kendi dotfiles reponu ver; repo `install.sh` ile kurulabilir olmalı:
 
 ```bash
-DOTFILES_REPO=https://github.com/umityatarkalkmaz/dotfiles.git ./provision-server.sh
+DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.sh
 ```
 
 İndirme başarısız olursa script uyarı verip aliasları atlar, sunucu kurulumu bozulmaz.

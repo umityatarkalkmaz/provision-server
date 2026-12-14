@@ -39,6 +39,7 @@ check_environment() {
   (( EUID == 0 )) || exit_with_error "Root olarak çalıştır."
   [[ -r /etc/os-release ]] || exit_with_error "/etc/os-release okunamadı."
   local os_id
+  # shellcheck source=/dev/null
   os_id=$(. /etc/os-release && printf '%s' "${ID:-}")
   [[ "$os_id" == debian ]] || exit_with_error "Sadece Debian destekleniyor (bulunan: ${os_id:-bilinmiyor})."
 }

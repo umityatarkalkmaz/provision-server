@@ -6,9 +6,9 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SCRIPT_DIR
 readonly ROLLBACK_SECONDS=180
-# Aliasların durduğu gizli repo. Bu bilgisayarın GitHub erişimiyle indirilir,
-# sunucuya sadece dosyalar gider. HTTPS için: DOTFILES_REPO=https://... ./provision-server.sh
-readonly DOTFILES_REPO=${DOTFILES_REPO:-git@github.com:umityatarkalkmaz/dotfiles.git}
+# Aliasların durduğu repo. Bu bilgisayarda indirilir, sunucuya sadece dosyalar gider.
+# Kendi reponu kullanmak için: DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.sh
+readonly DOTFILES_REPO=${DOTFILES_REPO:-https://github.com/umityatarkalkmaz/dotfiles.git}
 
 prompt_value() {
   local prompt=$1 default=${2:-} value
@@ -81,7 +81,7 @@ install_dotfiles() {
   echo "==> Aliaslar dotfiles reposundan indiriliyor"
   if ! git clone --quiet --depth 1 -- "$DOTFILES_REPO" "${temp_dir}/dotfiles"; then
     rm -rf -- "${temp_dir:?}"
-    echo "Uyarı: dotfiles indirilemedi, aliaslar atlandı. HTTPS kullanıyorsan DOTFILES_REPO=https://github.com/umityatarkalkmaz/dotfiles.git ile tekrar çalıştır." >&2
+    echo "Uyarı: dotfiles indirilemedi (${DOTFILES_REPO}), aliaslar atlandı." >&2
     return 0
   fi
   # .git ve GitHub kimliği sunucuya gitmez; sadece dosyalar kopyalanır.
