@@ -207,6 +207,12 @@ install_dotfiles() {
   rm -rf -- "${temp_dir:?}"
 }
 
+install_docker() {
+  echo "==> Docker kuruluyor. SUDO ŞİFRESİ sorulabilir (yönetici kullanıcının şifresi)."
+  copy_files_to_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "${SCRIPT_DIR}/install-docker.sh"
+  run_on_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "sudo bash install-docker.sh ${ADMIN_USER}"
+}
+
 confirm_step() {
   local answer
   answer=$(prompt_value "$1 (e/h)" "e")
@@ -271,6 +277,9 @@ append_ssh_host
 
 if confirm_step "Kurulum sonrası script (güncelleme, zram/swap, vim) şimdi çalışsın mı?"; then
   run_post_install
+fi
+if confirm_step "Docker kurulsun mu?"; then
+  install_docker
 fi
 if confirm_step "Aliaslar (dotfiles reposu) kurulsun mu?"; then
   install_dotfiles

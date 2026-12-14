@@ -6,6 +6,7 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 | --- | --- | --- |
 | `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, sudo yetkili yönetici kullanıcı, SSH sıkılaştırma (root girişi kapalı), güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi çalıştırır ve aliasları kurar. |
 | `harden-server.sh` | Sunucuda, root olarak | `provision-server.sh` bunu sunucuya kopyalayıp çalıştırır, elle çalıştırman gerekmez. Kullanıcıyı, SSH ayarını, güvenlik duvarını ve geri alma zamanlayıcısını kurar. |
+| `install-docker.sh` | Sunucuda, root olarak (`sudo` ile) | İstersen Docker'ı resmi Docker deposundan kurar (Engine, CLI, containerd, Buildx, Compose) ve yönetici kullanıcıyı `docker` grubuna ekler. |
 | `post-install.sh` | Sunucuda, root olarak (`sudo` ile) | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
 
 ## Kullanım sırası
@@ -16,12 +17,13 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 ```bash
 git clone https://github.com/umityatarkalkmaz/provision-server.git
 cd provision-server
-chmod +x provision-server.sh harden-server.sh post-install.sh
+chmod +x provision-server.sh harden-server.sh install-docker.sh post-install.sh
 ./provision-server.sh
 ```
 
-3. Script sonunda iki soru sorar:
+3. Script sonunda üç soru sorar:
    - "Kurulum sonrası script çalışsın mı?": `e` dersen `post-install.sh` sunucuya kopyalanır, çalıştırılır ve silinir.
+   - "Docker kurulsun mu?": `e` dersen `install-docker.sh` aynı şekilde çalıştırılır (aşağıda).
    - "Aliaslar kurulsun mu?": `e` dersen aliaslar [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposundan kurulur (aşağıda).
 
 `post-install.sh`'yi sonradan ayrıca çalıştırmak istersen iki yol var:
@@ -109,7 +111,27 @@ Sonra Debian varsayılanına dönülür: 22. porttan root olarak anahtarla gireb
 
 Scripti aynı kısa adla ve aynı kullanıcı adıyla tekrar çalıştır: "Şu anki SSH portu"na mevcut portu (ör. `2222`), "Yeni SSH portu"na da aynı portu ver, port listelerini güncel haliyle yaz. Root girişi kapalı olduğu için script yönetici kullanıcıyla bağlanır ve `sudo` şifreni sorar. Geri alma güvencesi yine çalışır.
 
-### Docker notu
+### Docker
+
+`install-docker.sh` Docker'ı Debian'ın kendi paketinden değil, Docker'ın resmi apt deposundan kurar:
+
+- Eksikse `curl`, `ca-certificates` ve `gnupg` kurulur (DeHost'un Debian 13 imajında `curl` yok).
+- Docker'ın imza anahtarı indirilir ve parmak izi Docker'ın yayımladığıyla karşılaştırılır. Uyuşmazsa ya da anahtar dosyası oluşmazsa kurulum durur.
+- Depo `/etc/apt/sources.list.d/docker.sources` dosyasına yazılır. Elle yarım bırakılmış eski `docker.list` varsa silinmez, `.bak` olarak kenara alınır.
+- Çakışan Debian paketleri (`docker.io`, `podman-docker` vb.) kuruluysa kaldırılır.
+- Yönetici kullanıcı `docker` grubuna eklenir. Etkili olması için sunucudan çıkıp tekrar girmen gerekir.
+
+Tekrar çalıştırmak güvenlidir. Sonradan ayrıca çalıştırmak için:
+
+```bash
+scp install-docker.sh conan: && ssh -t conan 'sudo bash ~/install-docker.sh umit; rm ~/install-docker.sh'
+```
+
+`docker` grubu root'a denktir: bu gruptaki kullanıcı sudo şifresi olmadan bir container üzerinden root yetkisi alabilir. Anahtarın çalınırsa bu, sudo şifresinin sağladığı korumayı aşar. İstemezsen grubu kaldırıp her komutta `sudo docker` kullanabilirsin:
+
+```bash
+sudo gpasswd -d umit docker
+```
 
 Docker'da `-p 7777:7777/udp` gibi yayınlanan portlar bu güvenlik duvarının `input` zincirinden geçmez; Docker kendi kurallarıyla açar. Yani yayınladığın her port dışarıya açık olur. Container `network_mode: host` ile çalışıyorsa portları scriptte vermen gerekir.
 
@@ -178,6 +200,7 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 
 - Üç script de `bash -n` ve `shellcheck` ile temiz.
 - Şifreli anahtarın agent'a bir kez yüklenmesi ve known_hosts'taki eski kaydın yakalanması (düz ve hash'li kayıtla) yerel olarak denendi.
+- `install-docker.sh`: anahtar parmak izi kontrolü Docker'ın gerçek anahtarıyla denendi; kurulumun kendisi henüz gerçek sunucuda çalıştırılmadı.
 - IP, port ve kullanıcı adı doğrulamaları (enjeksiyon denemeleri dahil), sudoers kuralı (`visudo -c`), port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
 - Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali ve root girişi kapalıyken tekrar çalıştırma gerçek sunucuda denenmedi. Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
