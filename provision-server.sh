@@ -58,6 +58,69 @@ can_login() {
   ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes -o ConnectTimeout=10 -p "$port" "$login" true 2>/dev/null
 }
 
+# Anahtarın şifresi varsa bir kez sorulur ve ssh-agent'a yüklenir.
+# Böylece sonraki ssh adımları (BatchMode ile yapılan testler dahil) şifre sormaz.
+load_key_into_agent() {
+  local agent_status=0 fingerprint
+  ssh-keygen -y -P '' -f "$KEY_PATH" >/dev/null 2>&1 && return 0
+  ssh-add -l >/dev/null 2>&1 || agent_status=$?
+  if (( agent_status == 2 )); then
+    # Çalışan agent yok: sadece bu script için başlatılır, çıkışta kapatılır.
+    eval "$(ssh-agent -s)" >/dev/null
+    trap 'ssh-agent -k >/dev/null 2>&1' EXIT
+  fi
+  fingerprint=$(ssh-keygen -lf "${KEY_PATH}.pub" | awk '{print $2}')
+  ssh-add -l 2>/dev/null | grep -qF "$fingerprint" && return 0
+  echo "==> Anahtarın şifresi bir kez soruluyor (ssh-agent'a yükleniyor)"
+  ssh-add "$KEY_PATH" || exit_with_error "Anahtar ssh-agent'a yüklenemedi."
+}
+
+format_known_host() {
+  local port=$1
+  if (( port == 22 )); then
+    printf '%s' "$SERVER_IP"
+  else
+    printf '[%s]:%s' "$SERVER_IP" "$port"
+  fi
+}
+
+print_host_key_hint() {
+  local host_entry=$1
+  printf '%s
+'     "Hata: ${host_entry} için known_hosts'taki kayıt sunucunun şu anki kimlik anahtarıyla uyuşmuyor."     "Sunucuyu yeniden kurduysan bu normal. Kurmadıysan devam etme, sağlayıcına sor."     "Eski kaydı silip scripti tekrar çalıştırmak için:"     "  ssh-keygen -R '${host_entry}'" >&2
+}
+
+# Sunucu yeniden kurulduysa eski kayıt bağlantıyı engeller. Kayıt kendiliğinden silinmez, komut gösterilir.
+# Kimlik kontrolü girişten önce olduğu için kullanıcı adı önemli değil.
+check_host_key() {
+  local login=$1 port=$2 output
+  output=$(ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes -o ConnectTimeout=10 -p "$port" "$login" true 2>&1 >/dev/null) || true
+  if [[ "$output" == *"REMOTE HOST IDENTIFICATION HAS CHANGED"* ]]; then
+    print_host_key_hint "$(format_known_host "$port")"
+    return 1
+  fi
+}
+
+# Yeni port için eski bir kayıt varsa ve şu anki portun anahtarlarıyla uyuşmuyorsa
+# yeni port testi başarısız olup geri almayı tetiklerdi. Sunucuya dokunmadan önce durur.
+check_new_port_host_key() {
+  local current_entry new_entry current_keys new_keys key
+  (( NEW_SSH_PORT == CURRENT_SSH_PORT )) && return 0
+  current_entry=$(format_known_host "$CURRENT_SSH_PORT")
+  new_entry=$(format_known_host "$NEW_SSH_PORT")
+  new_keys=$(ssh-keygen -F "$new_entry" 2>/dev/null | awk '!/^#/ {print $2, $3}') || true
+  [[ -z "$new_keys" ]] && return 0
+  current_keys=$(ssh-keygen -F "$current_entry" 2>/dev/null | awk '!/^#/ {print $2, $3}') || true
+  # Şu anki portun kaydı yoksa karşılaştırılacak bir şey yok.
+  [[ -z "$current_keys" ]] && return 0
+  while IFS= read -r key; do
+    if ! grep -qxF "$key" <<< "$current_keys"; then
+      print_host_key_hint "$new_entry"
+      return 1
+    fi
+  done <<< "$new_keys"
+}
+
 # Dosyaları sunucuda ~/.provision klasörüne koyar (önceki içerik silinir).
 copy_files_to_server() {
   local login=$1 port=$2 file
@@ -178,6 +241,9 @@ echo "==> Anahtar hazırlanıyor"
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 [[ -f "$KEY_PATH" ]] || ssh-keygen -t ed25519 -a 100 -f "$KEY_PATH" -C "$SERVER_ALIAS"
+load_key_into_agent
+check_host_key "root@${SERVER_IP}" "$CURRENT_SSH_PORT" || exit 1
+check_new_port_host_key || exit 1
 
 # İlk kurulumda root ile girilir; root girişi zaten kapalıysa yönetici kullanıcı ve sudo ile.
 if can_login "root@${SERVER_IP}" "$CURRENT_SSH_PORT"; then

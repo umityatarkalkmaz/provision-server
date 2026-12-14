@@ -61,6 +61,8 @@ sudo bash post-install.sh
 ### Ne yapıyor
 
 1. Bilgisayarında ed25519 anahtarı oluşturur (varsa yenisini yapmaz) ve `ssh-copy-id` ile root'a koyar. Root şifresini sadece burada bir kez girersin.
+   - Anahtara şifre (passphrase) koyduysan script onu bir kez sorar ve `ssh-agent`'a yükler; sonraki adımlar tekrar sormaz. Çalışan bir agent yoksa sadece script için açılır ve script bitince kapanır.
+   - Sunucuyu yeniden kurduysan `~/.ssh/known_hosts`'taki eski kayıt uyuşmaz. Script kaydı kendiliğinden silmez, durur ve silme komutunu gösterir (ör. `ssh-keygen -R '[1.2.3.4]:2222'`). Yeni port için eski kayıt varsa bunu sunucuya dokunmadan önce yakalar.
 2. Sunucuda:
    - Yönetici kullanıcıyı açar, `sudo` grubuna ekler ve anahtarını onun `~/.ssh/authorized_keys` dosyasına koyar (klasör 700, dosya 600).
    - Kullanıcının şifresi yoksa senden bir kez ister (`passwd`). Bu şifre sadece `sudo` içindir, SSH girişi yine anahtarla. Şifre hiçbir yere yazılmaz.
@@ -152,6 +154,7 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 ## Test durumu
 
 - Üç script de `bash -n` ve `shellcheck` ile temiz.
+- Şifreli anahtarın agent'a bir kez yüklenmesi ve known_hosts'taki eski kaydın yakalanması (düz ve hash'li kayıtla) yerel olarak denendi.
 - IP, port ve kullanıcı adı doğrulamaları (enjeksiyon denemeleri dahil), sudoers kuralı (`visudo -c`), port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
 - Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali ve root girişi kapalıyken tekrar çalıştırma gerçek sunucuda denenmedi. Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
