@@ -4,8 +4,8 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 
 | Script | Nerede çalışır | Ne yapar |
 | --- | --- | --- |
-| `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, SSH sıkılaştırma, güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi de çalıştırır. |
-| `post-install.sh` | Sunucuda, root olarak | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, otomatik güvenlik güncellemeleri, saat dilimi. |
+| `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, SSH sıkılaştırma, güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi çalıştırır ve aliasları kurar. |
+| `post-install.sh` | Sunucuda, root olarak | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
 
 ## Kullanım sırası
 
@@ -19,7 +19,9 @@ chmod +x provision-server.sh post-install.sh
 ./provision-server.sh
 ```
 
-3. Script sonunda "Kurulum sonrası script çalışsın mı?" diye sorar. `e` dersen `post-install.sh` sunucuya kopyalanır, çalıştırılır ve silinir.
+3. Script sonunda iki soru sorar:
+   - "Kurulum sonrası script çalışsın mı?": `e` dersen `post-install.sh` sunucuya kopyalanır, çalıştırılır ve silinir.
+   - "Aliaslar kurulsun mu?": `e` dersen aliaslar [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposundan kurulur (aşağıda).
 
 `post-install.sh`'yi sonradan ayrıca çalıştırmak istersen iki yol var:
 
@@ -105,14 +107,29 @@ vim post-install.sh
 
 ### Diğer adımlar
 
+- `vim`, `sudo` ve `fastfetch` kurulur. `sudo` aliaslardaki `up` için, `fastfetch` de `cls` için gerekli; root olarak `sudo` şifre sormaz.
+- Varsayılan editör vim olur: `editor` alternatifi `vim.basic`'e ayarlanır, `/etc/profile.d/10-editor.sh` ile `EDITOR` ve `VISUAL` vim olur, `crontab -e` gibi komutlar için `/root/.selected_editor` yazılır. nano silinmez ama hiçbir şey onu varsayılan olarak açmaz.
+
 - `apt-get update`, `full-upgrade`, `autoremove` (mevcut ayar dosyaları korunur).
 - `unattended-upgrades` kurulur ve açılır: Debian güvenlik güncellemeleri her gün kendiliğinden gelir. Otomatik yeniden başlatma yok.
 - Saat dilimi `Europe/Istanbul` yapılır.
 - Sonunda `free -h` ve `swapon --show` özetini gösterir. Güncellemeler yeniden başlatma isterse haber verir, kendisi yeniden başlatmaz.
 
+## Aliaslar (dotfiles)
+
+Aliaslar ayrı, gizli [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposunda durur. `provision-server.sh` repoyu kendi bilgisayarında, senin GitHub erişiminle `git clone` eder ve `.git` klasörü olmadan SSH üzerinden sunucunun `/root/.dotfiles` klasörüne kopyalayıp oradaki `install.sh`'yi çalıştırır. Sunucuya hiçbir GitHub anahtarı ya da token gitmez.
+
+Varsayılan adres SSH'tır (`git@github.com:...`). Bilgisayarında GitHub'a HTTPS ile bağlanıyorsan:
+
+```bash
+DOTFILES_REPO=https://github.com/umityatarkalkmaz/dotfiles.git ./provision-server.sh
+```
+
+İndirme başarısız olursa script uyarı verip aliasları atlar, sunucu kurulumu bozulmaz.
+
 ## Gereksinimler
 
-- Bilgisayarında: bash, OpenSSH istemcisi (`ssh`, `ssh-keygen`, `ssh-copy-id`).
+- Bilgisayarında: bash, OpenSSH istemcisi (`ssh`, `ssh-keygen`, `ssh-copy-id`), `git`, `tar`.
 - Sunucuda: Debian 13 (trixie). `post-install.sh` Debian dışında çalışmayı reddeder.
 - Kök dosya sistemi btrfs ise swap dosyası adımı durur; elle kurulmalı.
 
@@ -120,4 +137,5 @@ vim post-install.sh
 
 - İki script de `bash -n` ve `shellcheck` ile temiz.
 - IP ve port doğrulamaları, port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
+- Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
 - Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.

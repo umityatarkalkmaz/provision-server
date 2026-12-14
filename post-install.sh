@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # post-install.sh: sistem güncellemesi, RAM'e göre zram ya da swap dosyası,
-# otomatik güvenlik güncellemeleri ve saat dilimi.
+# vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri ve saat dilimi.
 # Sunucuda root olarak çalışır. Tekrar çalıştırmak güvenlidir.
 set -euo pipefail
 
@@ -12,6 +12,9 @@ readonly ZRAM_CONF=/etc/systemd/zram-generator.conf
 readonly SYSCTL_CONF=/etc/sysctl.d/90-memory.conf
 readonly AUTO_UPGRADES_CONF=/etc/apt/apt.conf.d/20auto-upgrades
 readonly TIMEZONE=Europe/Istanbul
+readonly BASE_PACKAGES=(vim sudo fastfetch)
+readonly VIM_PATH=/usr/bin/vim.basic
+readonly EDITOR_PROFILE=/etc/profile.d/10-editor.sh
 
 export DEBIAN_FRONTEND=noninteractive
 readonly APT_OPTIONS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
@@ -158,6 +161,23 @@ upgrade_packages() {
   apt-get autoremove "${APT_OPTIONS[@]}" --purge </dev/null
 }
 
+install_base_tools() {
+  log_step "Temel araçlar kuruluyor: ${BASE_PACKAGES[*]}"
+  apt-get install "${APT_OPTIONS[@]}" "${BASE_PACKAGES[@]}" </dev/null
+}
+
+# nano kaldırılmaz; sadece hiçbir şey onu varsayılan olarak açmaz.
+set_default_editor() {
+  log_step "Varsayılan editör vim yapılıyor"
+  update-alternatives --set editor "$VIM_PATH" >/dev/null
+  write_file_if_changed "$EDITOR_PROFILE" <<'EOF' || true
+export EDITOR=vim
+export VISUAL=vim
+EOF
+  # sensible-editor (crontab -e vb.) root için de vim seçsin.
+  printf 'SELECTED_EDITOR="%s"\n' "$VIM_PATH" > /root/.selected_editor
+}
+
 configure_security_updates() {
   log_step "Otomatik güvenlik güncellemeleri açılıyor"
   apt-get install "${APT_OPTIONS[@]}" unattended-upgrades </dev/null
@@ -188,6 +208,8 @@ main() {
   update_package_lists
   configure_memory
   upgrade_packages
+  install_base_tools
+  set_default_editor
   configure_security_updates
   set_timezone
   show_summary

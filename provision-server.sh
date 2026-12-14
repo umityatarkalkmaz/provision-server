@@ -6,6 +6,9 @@ set -euo pipefail
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SCRIPT_DIR
 readonly ROLLBACK_SECONDS=180
+# Aliasların durduğu gizli repo. Bu bilgisayarın GitHub erişimiyle indirilir,
+# sunucuya sadece dosyalar gider. HTTPS için: DOTFILES_REPO=https://... ./provision-server.sh
+readonly DOTFILES_REPO=${DOTFILES_REPO:-git@github.com:umityatarkalkmaz/dotfiles.git}
 
 prompt_value() {
   local prompt=$1 default=${2:-} value
@@ -70,6 +73,25 @@ run_post_install() {
     'umask 077 && cat > /root/post-install.sh' < "$post_install_path"
   ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "root@${SERVER_IP}" \
     'bash /root/post-install.sh; status=$?; rm -f /root/post-install.sh; exit $status'
+}
+
+install_dotfiles() {
+  local temp_dir
+  temp_dir=$(mktemp -d)
+  echo "==> Aliaslar dotfiles reposundan indiriliyor"
+  if ! git clone --quiet --depth 1 -- "$DOTFILES_REPO" "${temp_dir}/dotfiles"; then
+    rm -rf -- "${temp_dir:?}"
+    echo "Uyarı: dotfiles indirilemedi, aliaslar atlandı. HTTPS kullanıyorsan DOTFILES_REPO=https://github.com/umityatarkalkmaz/dotfiles.git ile tekrar çalıştır." >&2
+    return 0
+  fi
+  # .git ve GitHub kimliği sunucuya gitmez; sadece dosyalar kopyalanır.
+  if ! tar -C "${temp_dir}/dotfiles" --exclude=.git -czf - . \
+      | ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "root@${SERVER_IP}" \
+        'rm -rf /root/.dotfiles && mkdir -m 700 /root/.dotfiles && tar -xzf - -C /root/.dotfiles && bash /root/.dotfiles/install.sh'; then
+    rm -rf -- "${temp_dir:?}"
+    exit_with_error "Aliaslar sunucuya kurulamadı."
+  fi
+  rm -rf -- "${temp_dir:?}"
 }
 
 SERVER_IP=$(prompt_value "Sunucu IP")
@@ -198,6 +220,11 @@ if [[ -f "${SCRIPT_DIR}/post-install.sh" ]]; then
   if [[ "${run_answer,,}" == e* ]]; then
     run_post_install
   fi
+fi
+
+dotfiles_answer=$(prompt_value "Aliaslar (dotfiles reposu) kurulsun mu? (e/h)" "e")
+if [[ "${dotfiles_answer,,}" == e* ]]; then
+  install_dotfiles
 fi
 
 echo "Bitti. Artık 'ssh ${SERVER_ALIAS}' ile girebilirsin."
