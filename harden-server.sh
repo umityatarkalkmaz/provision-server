@@ -68,7 +68,7 @@ set_admin_password() {
   status=$(passwd -S "$ADMIN_USER" | awk '{print $2}')
   [[ "$status" == P ]] && return 0
   [[ -t 0 ]] || exit_with_error "Şifre belirlemek için etkileşimli terminal gerekli."
-  log_step "'${ADMIN_USER}' için sudo şifresi belirle"
+  log_step "'${ADMIN_USER}' için yeni bir SUDO ŞİFRESİ belirle (root ya da anahtar şifresi değil, iki kez sorulur)"
   until passwd "$ADMIN_USER"; do
     echo "Tekrar dene."
   done

@@ -58,6 +58,18 @@ sudo bash post-install.sh
 | Ek TCP portları | boş |
 | Ek UDP portları | `7777,7778,27015` |
 
+### Sorulan şifreler
+
+Üç ayrı şifre var, karıştırmamak için script her soruda hangisi olduğunu yazar:
+
+| Şifre | Ne | Ne zaman |
+| --- | --- | --- |
+| Anahtar şifresi (passphrase) | Anahtarı oluştururken istersen koyduğun şifre | Anahtar oluşurken, sonra script başında bir kez (ssh-agent'a yüklenir) |
+| Root şifresi | Sağlayıcının verdiği sunucu şifresi | Sadece ilk kurulumda, anahtar root'a kopyalanırken |
+| Sudo şifresi | Yönetici kullanıcı için yeni belirlediğin şifre | İlk kurulumda belirlenir, sonra `sudo` her istediğinde |
+
+Anahtar şifresi yanlışsa script sunucuya hiç dokunmadan durur.
+
 ### Ne yapıyor
 
 1. Bilgisayarında ed25519 anahtarı oluşturur (varsa yenisini yapmaz) ve `ssh-copy-id` ile root'a koyar. Root şifresini sadece burada bir kez girersin.

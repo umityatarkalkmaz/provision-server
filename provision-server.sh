@@ -71,8 +71,11 @@ load_key_into_agent() {
   fi
   fingerprint=$(ssh-keygen -lf "${KEY_PATH}.pub" | awk '{print $2}')
   ssh-add -l 2>/dev/null | grep -qF "$fingerprint" && return 0
-  echo "==> Anahtarın şifresi bir kez soruluyor (ssh-agent'a yükleniyor)"
-  ssh-add "$KEY_PATH" || exit_with_error "Anahtar ssh-agent'a yüklenemedi."
+  echo "==> ANAHTAR ŞİFRESİ soruluyor (anahtarı oluştururken koyduğun şifre, root şifresi değil). Vazgeçmek için boş bırakıp Enter."
+  ssh-add "$KEY_PATH" || exit_with_error "Anahtar şifresi kabul edilmedi. Sunucuya hiçbir şey yapılmadı; scripti tekrar çalıştır."
+  # Sunucuya dokunmadan önce anahtarın gerçekten agent'ta olduğundan emin ol.
+  ssh-add -l 2>/dev/null | grep -qF "$fingerprint" \
+    || exit_with_error "Anahtar ssh-agent'a yüklenemedi. Sunucuya hiçbir şey yapılmadı."
 }
 
 format_known_host() {
@@ -180,7 +183,7 @@ CFG
 }
 
 run_post_install() {
-  echo "==> Kurulum sonrası script çalıştırılıyor (sudo şifreni soracak)"
+  echo "==> Kurulum sonrası script çalıştırılıyor. SUDO ŞİFRESİ sorulabilir (yönetici kullanıcının şifresi)."
   copy_files_to_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "${SCRIPT_DIR}/post-install.sh"
   run_on_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" 'sudo bash post-install.sh'
 }
@@ -240,7 +243,10 @@ SSH_OPTIONS=(-i "$KEY_PATH" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accep
 echo "==> Anahtar hazırlanıyor"
 mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
-[[ -f "$KEY_PATH" ]] || ssh-keygen -t ed25519 -a 100 -f "$KEY_PATH" -C "$SERVER_ALIAS"
+if [[ ! -f "$KEY_PATH" ]]; then
+  echo "==> Yeni anahtar oluşturuluyor. İstersen ANAHTAR ŞİFRESİ (passphrase) koy, boş da bırakabilirsin. Bu root şifresi değil."
+  ssh-keygen -t ed25519 -a 100 -f "$KEY_PATH" -C "$SERVER_ALIAS"
+fi
 load_key_into_agent
 check_host_key "root@${SERVER_IP}" "$CURRENT_SSH_PORT" || exit 1
 check_new_port_host_key || exit 1
@@ -249,11 +255,14 @@ check_new_port_host_key || exit 1
 if can_login "root@${SERVER_IP}" "$CURRENT_SSH_PORT"; then
   harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
 elif can_login "$ADMIN_LOGIN" "$CURRENT_SSH_PORT"; then
-  echo "==> Root girişi kapalı, '${ADMIN_USER}' ile devam ediliyor (sudo şifreni soracak)"
+  echo "==> Root girişi kapalı, '${ADMIN_USER}' ile devam ediliyor. SUDO ŞİFRESİ soruluyor (yönetici kullanıcının şifresi)."
   harden_server "$ADMIN_LOGIN" "$CURRENT_SSH_PORT" "sudo "
 else
-  echo "==> Anahtar root'a kopyalanıyor (root şifresini bir kez gir)"
-  ssh-copy-id -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" -o StrictHostKeyChecking=accept-new "root@${SERVER_IP}"
+  echo "==> Anahtar root'a kopyalanıyor. ROOT ŞİFRESİ soruluyor (sağlayıcının verdiği sunucu şifresi, anahtar şifresi değil)."
+  # -f: anahtarı denemeden doğrudan kopyalar, anahtar şifresi sorulmaz. Sadece şifreyle bağlanılır.
+  ssh-copy-id -f -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" \
+    -o StrictHostKeyChecking=accept-new -o PubkeyAuthentication=no \
+    -o PreferredAuthentications=password,keyboard-interactive "root@${SERVER_IP}"
   harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
 fi
 
