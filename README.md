@@ -4,8 +4,9 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 
 | Script | Nerede çalışır | Ne yapar |
 | --- | --- | --- |
-| `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, SSH sıkılaştırma, güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi çalıştırır ve aliasları kurar. |
-| `post-install.sh` | Sunucuda, root olarak | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
+| `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, sudo yetkili yönetici kullanıcı, SSH sıkılaştırma (root girişi kapalı), güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi çalıştırır ve aliasları kurar. |
+| `harden-server.sh` | Sunucuda, root olarak | `provision-server.sh` bunu sunucuya kopyalayıp çalıştırır, elle çalıştırman gerekmez. Kullanıcıyı, SSH ayarını, güvenlik duvarını ve geri alma zamanlayıcısını kurar. |
+| `post-install.sh` | Sunucuda, root olarak (`sudo` ile) | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
 
 ## Kullanım sırası
 
@@ -15,7 +16,7 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 ```bash
 git clone https://github.com/umityatarkalkmaz/provision-server.git
 cd provision-server
-chmod +x provision-server.sh post-install.sh
+chmod +x provision-server.sh harden-server.sh post-install.sh
 ./provision-server.sh
 ```
 
@@ -26,11 +27,11 @@ chmod +x provision-server.sh post-install.sh
 `post-install.sh`'yi sonradan ayrıca çalıştırmak istersen iki yol var:
 
 ```bash
-# Kendi bilgisayarından
-scp post-install.sh conan:/root/ && ssh conan 'bash /root/post-install.sh && rm /root/post-install.sh'
+# Kendi bilgisayarından (sudo şifreni sorar)
+scp post-install.sh conan: && ssh -t conan 'sudo bash ~/post-install.sh; rm ~/post-install.sh'
 
 # Ya da sunucunun içindeyken
-bash post-install.sh
+sudo bash post-install.sh
 ```
 
 ## provision-server.sh
@@ -41,6 +42,7 @@ bash post-install.sh
 | --- | --- |
 | Sunucu IP | IPv4 adresi |
 | Kısa ad | Sonra `ssh <ad>` ile gireceğin isim. Anahtar `~/.ssh/<ad>_ed25519` olur. |
+| Yönetici kullanıcı adı | Sunucuda açılacak sudo yetkili kullanıcı. Varsayılan bilgisayarındaki kullanıcı adın. Küçük harf, rakam, `_` ve `-`; `root` olamaz. |
 | Şu anki SSH portu | Yeni sunucuda `22`. Daha önce kurulmuş bir sunucuda tekrar çalıştırıyorsan o anki port. |
 | Yeni SSH portu | 1024-65535 arası, varsayılan `2222` |
 | Ek TCP portları | Virgülle, boş geçilebilir |
@@ -51,32 +53,47 @@ bash post-install.sh
 | Soru | Cevap |
 | --- | --- |
 | Kısa ad | `conan` |
+| Yönetici kullanıcı adı | `umit` (ya da Enter) |
 | Yeni SSH portu | `2222` (Enter) |
 | Ek TCP portları | boş |
 | Ek UDP portları | `7777,7778,27015` |
 
 ### Ne yapıyor
 
-1. Bilgisayarında ed25519 anahtarı oluşturur (varsa yenisini yapmaz) ve `ssh-copy-id` ile sunucuya koyar. Root şifresini sadece burada bir kez girersin.
+1. Bilgisayarında ed25519 anahtarı oluşturur (varsa yenisini yapmaz) ve `ssh-copy-id` ile root'a koyar. Root şifresini sadece burada bir kez girersin.
 2. Sunucuda:
-   - SSH'ı yeni porta taşır, şifreyle girişi kapatır, root'a sadece anahtarla izin verir (`/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
+   - Yönetici kullanıcıyı açar, `sudo` grubuna ekler ve anahtarını onun `~/.ssh/authorized_keys` dosyasına koyar (klasör 700, dosya 600).
+   - Kullanıcının şifresi yoksa senden bir kez ister (`passwd`). Bu şifre sadece `sudo` içindir, SSH girişi yine anahtarla. Şifre hiçbir yere yazılmaz.
+   - SSH'ı yeni porta taşır, şifreyle girişi kapatır ve root girişini tamamen kapatır (`PermitRootLogin no`, `/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
    - nftables ile kendi tablosunu (`inet host_filter`) kurar: gelen her şey kapalı, sadece SSH portu, verdiğin portlar, ping ve kurulu bağlantılar açık.
    - `flush ruleset` kullanmaz ve nftables servisi durdurulunca sadece kendi tablosunu siler. Böylece Docker'ın kuralları bozulmaz.
-3. Yeni portla anahtarla girebildiğini doğrular, `~/.ssh/config`'e `Host <ad>` bloğu ekler. Aynı isimde blok varsa dokunmaz, uyarır.
+3. Yeni portla yönetici kullanıcı olarak girebildiğini doğrular, `~/.ssh/config`'e `Host <ad>` bloğu (`User <kullanıcı>`) ekler. Aynı isimde blok varsa dokunmaz, uyarır.
+
+### Neden sudo şifre soruyor
+
+Anahtarın çalınsa bile tek başına root yetkisi vermesin diye. Anahtar sunucuya girmeye yeter, root işleri için ayrıca şifren gerekir. Tek istisna `/etc/sudoers.d/90-provision-rollback`: kullanıcı sadece `systemctl stop harden-rollback.timer` komutunu şifresiz çalıştırabilir. Script geri alma zamanlayıcısını kendiliğinden iptal edebilsin diye bu kadar dar tutuldu.
+
+Şifresiz sudo istersen sunucuda:
+
+```bash
+sudo visudo -f /etc/sudoers.d/90-admin-nopasswd
+```
+
+ve içine `umit ALL=(ALL) NOPASSWD: ALL` yaz. Önerilmez.
 
 ### Kilitlenmeye karşı geri alma
 
-Sunucu ayarları değiştirdikten sonra 180 saniyelik bir geri alma zamanlayıcısı kurulur. Script yeni portla anahtarla girebilirse zamanlayıcıyı iptal eder. Giremezse sunucu 3 dakika sonra kendiliğinden:
+Sunucu ayarları değiştirdikten sonra 180 saniyelik bir geri alma zamanlayıcısı kurulur. Script yeni portla yönetici kullanıcı olarak girip zamanlayıcıyı `sudo` ile iptal eder. Giremezse sunucu 3 dakika sonra kendiliğinden:
 
-- SSH sıkılaştırma dosyasını siler,
+- SSH sıkılaştırma dosyasını siler (root girişi de geri açılır),
 - güvenlik duvarı tablosunu kaldırır,
 - SSH'ı yeniden başlatır.
 
-Sonra eskisi gibi şifreyle 22'den girebilirsin.
+Sonra Debian varsayılanına dönülür: 22. porttan root olarak anahtarla girebilirsin (`ssh -i ~/.ssh/<ad>_ed25519 root@<ip>`). Yönetici kullanıcı silinmez.
 
 ### Sonradan port açmak
 
-Scripti aynı kısa adla tekrar çalıştır: "Şu anki SSH portu"na mevcut portu (ör. `2222`), "Yeni SSH portu"na da aynı portu ver, port listelerini güncel haliyle yaz. Geri alma güvencesi yine çalışır.
+Scripti aynı kısa adla ve aynı kullanıcı adıyla tekrar çalıştır: "Şu anki SSH portu"na mevcut portu (ör. `2222`), "Yeni SSH portu"na da aynı portu ver, port listelerini güncel haliyle yaz. Root girişi kapalı olduğu için script yönetici kullanıcıyla bağlanır ve `sudo` şifreni sorar. Geri alma güvencesi yine çalışır.
 
 ### Docker notu
 
@@ -107,9 +124,8 @@ vim post-install.sh
 
 ### Diğer adımlar
 
-- `vim`, `sudo` ve `fastfetch` kurulur. `sudo` aliaslardaki `up` için, `fastfetch` de `cls` için gerekli; root olarak `sudo` şifre sormaz.
-- Varsayılan editör vim olur: `editor` alternatifi `vim.basic`'e ayarlanır, `/etc/profile.d/10-editor.sh` ile `EDITOR` ve `VISUAL` vim olur, `crontab -e` gibi komutlar için `/root/.selected_editor` yazılır. nano silinmez ama hiçbir şey onu varsayılan olarak açmaz.
-
+- `vim`, `sudo` ve `fastfetch` kurulur. `fastfetch` aliaslardaki `cls` için gerekli. `up` `sudo` kullandığı için şifreni sorar.
+- Varsayılan editör vim olur: `editor` alternatifi `vim.basic`'e ayarlanır, `/etc/profile.d/10-editor.sh` ile tüm kullanıcılarda `EDITOR` ve `VISUAL` vim olur, root için `/root/.selected_editor` da yazılır. nano silinmez ama hiçbir şey onu varsayılan olarak açmaz.
 - `apt-get update`, `full-upgrade`, `autoremove` (mevcut ayar dosyaları korunur).
 - `unattended-upgrades` kurulur ve açılır: Debian güvenlik güncellemeleri her gün kendiliğinden gelir. Otomatik yeniden başlatma yok.
 - Saat dilimi `Europe/Istanbul` yapılır.
@@ -117,7 +133,7 @@ vim post-install.sh
 
 ## Aliaslar (dotfiles)
 
-Aliaslar ayrı [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposunda durur. `provision-server.sh` repoyu kendi bilgisayarında `git clone` eder ve `.git` klasörü olmadan SSH üzerinden sunucunun `/root/.dotfiles` klasörüne kopyalayıp oradaki `install.sh`'yi çalıştırır. Sunucuya hiçbir GitHub anahtarı ya da token gitmez.
+Aliaslar ayrı [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposunda durur. `provision-server.sh` repoyu kendi bilgisayarında `git clone` eder ve `.git` klasörü olmadan SSH üzerinden yönetici kullanıcının `~/.dotfiles` klasörüne kopyalayıp oradaki `install.sh`'yi çalıştırır. Sunucuya hiçbir GitHub anahtarı ya da token gitmez.
 
 Varsayılan adres `https://github.com/umityatarkalkmaz/dotfiles.git`. Kendi aliaslarını kullanmak istersen kendi dotfiles reponu ver; repo `install.sh` ile kurulabilir olmalı:
 
@@ -135,7 +151,7 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 
 ## Test durumu
 
-- İki script de `bash -n` ve `shellcheck` ile temiz.
-- IP ve port doğrulamaları, port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
+- Üç script de `bash -n` ve `shellcheck` ile temiz.
+- IP, port ve kullanıcı adı doğrulamaları (enjeksiyon denemeleri dahil), sudoers kuralı (`visudo -c`), port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
-- Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
+- Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali ve root girişi kapalıyken tekrar çalıştırma gerçek sunucuda denenmedi. Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.

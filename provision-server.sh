@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# provision-server.sh: yeni Debian sunucusu için SSH anahtarı, SSH sıkılaştırma ve güvenlik duvarı.
-# Kendi Linux bilgisayarında çalışır, sunucuya root olarak bağlanır.
+# provision-server.sh: yeni Debian sunucusu için SSH anahtarı, sudo yetkili kullanıcı,
+# SSH sıkılaştırma (root girişi kapalı) ve güvenlik duvarı. İsterse post-install.sh ve aliasları da kurar.
+# Kendi Linux bilgisayarında çalışır.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -43,15 +44,64 @@ validate_port_list() {
   done
 }
 
+validate_username() {
+  [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$1" != root ]]
+}
+
 # Virgüllü port listelerini birleştirir, tekrarları atar: "22,80" "80" -> "22,80"
 build_port_set() {
   printf '%s\n' "$@" | tr ',' '\n' | sed '/^$/d' | sort -un | paste -sd, -
 }
 
+can_login() {
+  local login=$1 port=$2
+  ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes -o ConnectTimeout=10 -p "$port" "$login" true 2>/dev/null
+}
+
+# Dosyaları sunucuda ~/.provision klasörüne koyar (önceki içerik silinir).
+copy_files_to_server() {
+  local login=$1 port=$2 file
+  shift 2
+  local -a tar_args=()
+  for file in "$@"; do
+    tar_args+=(-C "$(dirname -- "$file")" "$(basename -- "$file")")
+  done
+  tar -czf - "${tar_args[@]}" | ssh "${SSH_OPTIONS[@]}" -p "$port" "$login" \
+    'rm -rf ~/.provision && mkdir -m 700 ~/.provision && tar -xzf - -C ~/.provision'
+}
+
+# ~/.provision içinde komut çalıştırır, sonra klasörü siler. Şifre sorulabileceği için terminal açar.
+# Komuta giren her değer önceden doğrulanmış olmalı.
+run_on_server() {
+  local login=$1 port=$2 command=$3
+  ssh -t "${SSH_OPTIONS[@]}" -p "$port" "$login" \
+    "cd ~/.provision && ${command}; status=\$?; rm -rf ~/.provision; exit \$status"
+}
+
+harden_server() {
+  local login=$1 port=$2 sudo_prefix=$3 key_name
+  key_name=$(basename -- "${KEY_PATH}.pub")
+  echo "==> Sunucu sıkılaştırılıyor"
+  copy_files_to_server "$login" "$port" "${SCRIPT_DIR}/harden-server.sh" "${KEY_PATH}.pub"
+  run_on_server "$login" "$port" \
+    "${sudo_prefix}bash harden-server.sh ${ADMIN_USER} ${NEW_SSH_PORT} ${TCP_PORTS} ${UDP_PORTS:-none} ${key_name} ${ROLLBACK_SECONDS}"
+}
+
+verify_new_login() {
+  echo "==> Yeni portla '${ADMIN_USER}' olarak bağlanılıyor"
+  sleep 3
+  if ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes -o ConnectTimeout=10 -p "$NEW_SSH_PORT" "$ADMIN_LOGIN" \
+       'sudo -n /usr/bin/systemctl stop harden-rollback.timer'; then
+    echo "==> Bağlantı tamam, geri alma iptal edildi"
+  else
+    exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu kendini geri alacak; sonra 22. porttan root ile anahtarla girebilirsin."
+  fi
+}
+
 append_ssh_host() {
   local config_path="$HOME/.ssh/config"
   if grep -qx "Host ${SERVER_ALIAS}" "$config_path" 2>/dev/null; then
-    echo "Uyarı: ~/.ssh/config içinde 'Host ${SERVER_ALIAS}' zaten var, dokunmadım. Gerekirse vim ile düzelt."
+    echo "Uyarı: ~/.ssh/config içinde 'Host ${SERVER_ALIAS}' zaten var, dokunmadım. Port ${NEW_SSH_PORT} ve User ${ADMIN_USER} olmalı; gerekirse vim ile düzelt."
     return 0
   fi
   cat >> "$config_path" <<CFG
@@ -59,7 +109,7 @@ append_ssh_host() {
 Host ${SERVER_ALIAS}
     HostName ${SERVER_IP}
     Port ${NEW_SSH_PORT}
-    User root
+    User ${ADMIN_USER}
     IdentityFile ${KEY_PATH}
     IdentitiesOnly yes
 CFG
@@ -67,12 +117,9 @@ CFG
 }
 
 run_post_install() {
-  local post_install_path="${SCRIPT_DIR}/post-install.sh"
-  echo "==> Kurulum sonrası script çalıştırılıyor"
-  ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "root@${SERVER_IP}" \
-    'umask 077 && cat > /root/post-install.sh' < "$post_install_path"
-  ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "root@${SERVER_IP}" \
-    'bash /root/post-install.sh; status=$?; rm -f /root/post-install.sh; exit $status'
+  echo "==> Kurulum sonrası script çalıştırılıyor (sudo şifreni soracak)"
+  copy_files_to_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "${SCRIPT_DIR}/post-install.sh"
+  run_on_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" 'sudo bash post-install.sh'
 }
 
 install_dotfiles() {
@@ -84,18 +131,25 @@ install_dotfiles() {
     echo "Uyarı: dotfiles indirilemedi (${DOTFILES_REPO}), aliaslar atlandı." >&2
     return 0
   fi
-  # .git ve GitHub kimliği sunucuya gitmez; sadece dosyalar kopyalanır.
+  # .git sunucuya gitmez; sadece dosyalar kopyalanır ve yönetici kullanıcıya kurulur.
   if ! tar -C "${temp_dir}/dotfiles" --exclude=.git -czf - . \
-      | ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "root@${SERVER_IP}" \
-        'rm -rf /root/.dotfiles && mkdir -m 700 /root/.dotfiles && tar -xzf - -C /root/.dotfiles && bash /root/.dotfiles/install.sh'; then
+      | ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" "$ADMIN_LOGIN" \
+        'rm -rf ~/.dotfiles && mkdir -m 700 ~/.dotfiles && tar -xzf - -C ~/.dotfiles && bash ~/.dotfiles/install.sh'; then
     rm -rf -- "${temp_dir:?}"
     exit_with_error "Aliaslar sunucuya kurulamadı."
   fi
   rm -rf -- "${temp_dir:?}"
 }
 
+confirm_step() {
+  local answer
+  answer=$(prompt_value "$1 (e/h)" "e")
+  [[ "${answer,,}" == e* ]]
+}
+
 SERVER_IP=$(prompt_value "Sunucu IP")
 SERVER_ALIAS=$(prompt_value "Kısa ad (sonra 'ssh <ad>' ile gireceksin)")
+ADMIN_USER=$(prompt_value "Yönetici kullanıcı adı (sudo yetkili)" "${USER:-}")
 CURRENT_SSH_PORT=$(prompt_value "Şu anki SSH portu" "22")
 NEW_SSH_PORT=$(prompt_value "Yeni SSH portu" "2222")
 OPEN_TCP=$(prompt_value "Ek TCP portları, virgülle (boş geçilebilir)")
@@ -105,6 +159,7 @@ OPEN_UDP=${OPEN_UDP// /}
 
 validate_ipv4 "$SERVER_IP" || exit_with_error "IP geçersiz."
 [[ "$SERVER_ALIAS" =~ ^[A-Za-z0-9_-]+$ ]] || exit_with_error "Kısa ad sadece harf, rakam, - ve _ içerebilir."
+validate_username "$ADMIN_USER" || exit_with_error "Kullanıcı adı küçük harf, rakam, _ ve - içerebilir, harf ya da _ ile başlamalı, root olamaz."
 validate_port "$CURRENT_SSH_PORT" || exit_with_error "Şu anki SSH portu geçersiz."
 if ! validate_port "$NEW_SSH_PORT" || (( NEW_SSH_PORT < 1024 )); then
   exit_with_error "Yeni SSH portu 1024-65535 arasında olmalı."
@@ -115,6 +170,7 @@ validate_port_list "$OPEN_UDP" || exit_with_error "UDP port listesi geçersiz."
 KEY_PATH="$HOME/.ssh/${SERVER_ALIAS}_ed25519"
 TCP_PORTS=$(build_port_set "$NEW_SSH_PORT" "$OPEN_TCP")
 UDP_PORTS=$(build_port_set "$OPEN_UDP")
+ADMIN_LOGIN="${ADMIN_USER}@${SERVER_IP}"
 # Sadece kendi anahtarımızı dene: agent'taki başka anahtarlar MaxAuthTries 3'ü doldurmasın.
 SSH_OPTIONS=(-i "$KEY_PATH" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
 
@@ -123,108 +179,26 @@ mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 [[ -f "$KEY_PATH" ]] || ssh-keygen -t ed25519 -a 100 -f "$KEY_PATH" -C "$SERVER_ALIAS"
 
-echo "==> Anahtar sunucuya kopyalanıyor (gerekirse root şifresini bir kez gir)"
-ssh-copy-id -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" -o StrictHostKeyChecking=accept-new "root@${SERVER_IP}"
-
-echo "==> Sunucu sıkılaştırılıyor"
-# Değerler yukarıda doğrulandı (sadece rakam ve virgül); script tırnaklı heredoc ile gider,
-# bu bilgisayarda hiçbir şey genişletilmez.
-ssh "${SSH_OPTIONS[@]}" -p "$CURRENT_SSH_PORT" "root@${SERVER_IP}" \
-  bash -s -- "$NEW_SSH_PORT" "$TCP_PORTS" "${UDP_PORTS:-none}" "$ROLLBACK_SECONDS" <<'REMOTE'
-set -euo pipefail
-ssh_port=$1 tcp_ports=$2 udp_ports=$3 rollback_seconds=$4
-[[ "$udp_ports" == none ]] && udp_ports=""
-export DEBIAN_FRONTEND=noninteractive
-
-apt-get update -qq </dev/null
-apt-get install -y -qq nftables </dev/null
-
-mkdir -p /etc/ssh/sshd_config.d
-cat > /etc/ssh/sshd_config.d/10-hardening.conf <<CONF
-Port ${ssh_port}
-PubkeyAuthentication yes
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin prohibit-password
-MaxAuthTries 3
-CONF
-sshd -t
-effective_config=$(sshd -T)
-grep -qx "port ${ssh_port}" <<< "$effective_config" || { echo "sshd yeni portu almadı." >&2; exit 1; }
-grep -qx "passwordauthentication no" <<< "$effective_config" || { echo "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)." >&2; exit 1; }
-
-udp_rule=""
-if [[ -n "$udp_ports" ]]; then
-  udp_rule="udp dport { ${udp_ports} } accept"
-fi
-
-# flush ruleset yok: sadece kendi tablomuzu yeniden kurarız, Docker'ın kuralları kalır.
-cat > /etc/nftables.conf <<NFT
-#!/usr/sbin/nft -f
-# provision-server.sh tarafından yazıldı.
-table inet host_filter
-delete table inet host_filter
-table inet host_filter {
-  chain input {
-    type filter hook input priority 0; policy drop;
-    iif lo accept
-    ct state established,related accept
-    ct state invalid drop
-    meta l4proto { icmp, ipv6-icmp } accept
-    tcp dport { ${tcp_ports} } accept
-    ${udp_rule}
-  }
-}
-NFT
-nft -c -f /etc/nftables.conf
-
-# Debian'ın nftables servisi durunca tüm kuralları siler; Docker'ınkiler gitmesin diye
-# durdurmada sadece kendi tablomuzu silsin.
-mkdir -p /etc/systemd/system/nftables.service.d
-cat > /etc/systemd/system/nftables.service.d/10-keep-other-tables.conf <<'UNIT'
-[Service]
-ExecStop=
-ExecStop=-/usr/sbin/nft delete table inet host_filter
-UNIT
-systemctl daemon-reload
-
-# Soket aktivasyonu açıksa sshd_config'teki Port yok sayılır; klasik servise geç.
-if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then
-  systemctl disable --now ssh.socket
-  systemctl enable ssh.service
-fi
-
-systemctl stop harden-rollback.timer 2>/dev/null || true
-systemctl reset-failed harden-rollback.service harden-rollback.timer 2>/dev/null || true
-systemd-run --quiet --collect --unit=harden-rollback --on-active="${rollback_seconds}" /bin/sh -c \
-  'rm -f /etc/ssh/sshd_config.d/10-hardening.conf; nft delete table inet host_filter; systemctl disable nftables; systemctl restart ssh'
-
-systemctl enable --quiet nftables
-nft -f /etc/nftables.conf
-systemctl restart ssh
-REMOTE
-
-echo "==> Yeni portla bağlantı deneniyor"
-sleep 3
-if ssh "${SSH_OPTIONS[@]}" -p "$NEW_SSH_PORT" -o BatchMode=yes -o ConnectTimeout=10 \
-     "root@${SERVER_IP}" 'systemctl stop harden-rollback.timer'; then
-  echo "==> Bağlantı tamam, geri alma iptal edildi"
+# İlk kurulumda root ile girilir; root girişi zaten kapalıysa yönetici kullanıcı ve sudo ile.
+if can_login "root@${SERVER_IP}" "$CURRENT_SSH_PORT"; then
+  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
+elif can_login "$ADMIN_LOGIN" "$CURRENT_SSH_PORT"; then
+  echo "==> Root girişi kapalı, '${ADMIN_USER}' ile devam ediliyor (sudo şifreni soracak)"
+  harden_server "$ADMIN_LOGIN" "$CURRENT_SSH_PORT" "sudo "
 else
-  exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu kendini geri alacak, sonra ${CURRENT_SSH_PORT} portundan eskisi gibi girebilirsin."
+  echo "==> Anahtar root'a kopyalanıyor (root şifresini bir kez gir)"
+  ssh-copy-id -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" -o StrictHostKeyChecking=accept-new "root@${SERVER_IP}"
+  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
 fi
 
+verify_new_login
 append_ssh_host
 
-if [[ -f "${SCRIPT_DIR}/post-install.sh" ]]; then
-  run_answer=$(prompt_value "Kurulum sonrası script (güncelleme, zram/swap) şimdi çalışsın mı? (e/h)" "e")
-  if [[ "${run_answer,,}" == e* ]]; then
-    run_post_install
-  fi
+if confirm_step "Kurulum sonrası script (güncelleme, zram/swap, vim) şimdi çalışsın mı?"; then
+  run_post_install
 fi
-
-dotfiles_answer=$(prompt_value "Aliaslar (dotfiles reposu) kurulsun mu? (e/h)" "e")
-if [[ "${dotfiles_answer,,}" == e* ]]; then
+if confirm_step "Aliaslar (dotfiles reposu) kurulsun mu?"; then
   install_dotfiles
 fi
 
-echo "Bitti. Artık 'ssh ${SERVER_ALIAS}' ile girebilirsin."
+echo "Bitti. Artık 'ssh ${SERVER_ALIAS}' ile '${ADMIN_USER}' olarak girebilirsin."
