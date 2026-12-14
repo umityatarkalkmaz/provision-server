@@ -143,7 +143,18 @@ vim post-install.sh
 - `apt-get update`, `full-upgrade`, `autoremove` (mevcut ayar dosyaları korunur).
 - `unattended-upgrades` kurulur ve açılır: Debian güvenlik güncellemeleri her gün kendiliğinden gelir. Otomatik yeniden başlatma yok.
 - Saat dilimi `Europe/Istanbul` yapılır.
+- Makine adı `/etc/hosts`'ta yoksa `127.0.1.1` satırı eklenir. Yoksa `sudo` her seferinde "unable to resolve host" uyarısı verir (DeHost'un Debian imajında böyle).
 - Sonunda `free -h` ve `swapon --show` özetini gösterir. Güncellemeler yeniden başlatma isterse haber verir, kendisi yeniden başlatmaz.
+
+### Kurulumu kontrol etmek
+
+Sunucuya `ssh <ad>` ile girip:
+
+```bash
+whoami; sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication) '; systemctl is-active harden-rollback.timer; sudo swapon --show; editor --version | head -1
+```
+
+Beklenen: kendi kullanıcı adın, verdiğin port, `permitrootlogin no`, `passwordauthentication no`, zamanlayıcı `inactive`, zram ya da swap satırı ve vim. `swapon` normal kullanıcının PATH'inde olmadığı için `sudo` ile çalışır.
 
 ## Aliaslar (dotfiles)
 

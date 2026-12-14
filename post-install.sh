@@ -151,6 +151,23 @@ configure_memory() {
   fi
 }
 
+# Bazı sağlayıcı imajlarında /etc/hosts makine adını içermez; sudo her seferinde
+# "unable to resolve host" der. Ad çözülemiyorsa Debian'ın 127.0.1.1 satırı eklenir.
+add_hostname_to_hosts() {
+  local full_name short_name entry
+  full_name=$(hostname)
+  if [[ ! "$full_name" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]]; then
+    log_step "Makine adı beklenmedik karakterler içeriyor, /etc/hosts'a dokunulmadı"
+    return 0
+  fi
+  getent hosts "$full_name" >/dev/null && return 0
+  short_name=${full_name%%.*}
+  entry="127.0.1.1 ${full_name}"
+  [[ "$short_name" != "$full_name" ]] && entry+=" ${short_name}"
+  log_step "Makine adı /etc/hosts'a ekleniyor (${full_name})"
+  printf '%s\n' "$entry" >> /etc/hosts
+}
+
 update_package_lists() {
   log_step "Paket listesi güncelleniyor"
   apt-get update -q </dev/null
@@ -206,6 +223,7 @@ show_summary() {
 
 main() {
   check_environment
+  add_hostname_to_hosts
   update_package_lists
   configure_memory
   upgrade_packages
