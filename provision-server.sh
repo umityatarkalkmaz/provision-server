@@ -172,7 +172,7 @@ verify_new_login() {
        'sudo -n /usr/bin/systemctl stop harden-rollback.timer'; then
     echo "==> Bağlantı tamam, geri alma iptal edildi"
   else
-    exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu kendini geri alacak; sonra 22. porttan root ile anahtarla girebilirsin."
+    exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu önceki ayarlarına dönecek; sonra ${CURRENT_SSH_PORT}. porttan '${INITIAL_LOGIN%@*}' ile anahtarla girebilirsin."
   fi
 }
 
@@ -281,18 +281,20 @@ check_host_key "root@${SERVER_IP}" "$CURRENT_SSH_PORT" || exit 1
 check_new_port_host_key || exit 1
 
 # İlk kurulumda root ile girilir; root girişi zaten kapalıysa yönetici kullanıcı ve sudo ile.
-if can_login "root@${SERVER_IP}" "$CURRENT_SSH_PORT"; then
-  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
+INITIAL_LOGIN="root@${SERVER_IP}"
+if can_login "$INITIAL_LOGIN" "$CURRENT_SSH_PORT"; then
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" ""
 elif can_login "$ADMIN_LOGIN" "$CURRENT_SSH_PORT"; then
   echo "==> Root girişi kapalı, '${ADMIN_USER}' ile devam ediliyor. SUDO ŞİFRESİ soruluyor (yönetici kullanıcının şifresi)."
-  harden_server "$ADMIN_LOGIN" "$CURRENT_SSH_PORT" "sudo "
+  INITIAL_LOGIN=$ADMIN_LOGIN
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" "sudo "
 else
   echo "==> Anahtar root'a kopyalanıyor. ROOT ŞİFRESİ soruluyor (sağlayıcının verdiği sunucu şifresi, anahtar şifresi değil)."
   # -f: anahtarı denemeden doğrudan kopyalar, anahtar şifresi sorulmaz. Sadece şifreyle bağlanılır.
   ssh-copy-id -f -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" \
     -o StrictHostKeyChecking=accept-new -o PubkeyAuthentication=no \
-    -o PreferredAuthentications=password,keyboard-interactive "root@${SERVER_IP}"
-  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
+    -o PreferredAuthentications=password,keyboard-interactive "$INITIAL_LOGIN"
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" ""
 fi
 
 verify_new_login

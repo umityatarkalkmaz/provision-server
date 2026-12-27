@@ -93,7 +93,7 @@ Anahtar şifresi yanlışsa script sunucuya hiç dokunmadan durur.
    - Yönetici kullanıcıyı açar, `sudo` grubuna ekler ve anahtarını onun `~/.ssh/authorized_keys` dosyasına koyar (klasör 700, dosya 600).
    - Kullanıcının şifresi yoksa senden bir kez ister (`passwd`). Bu şifre sadece `sudo` içindir, SSH girişi yine anahtarla. Şifre hiçbir yere yazılmaz.
    - SSH'ı yeni porta taşır, şifreyle girişi (soru-cevaplı `KbdInteractive` dahil) kapatır ve root girişini tamamen kapatır (`PermitRootLogin no`, `/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
-   - Kontrol başarısız olursa ya da script kontrol bitmeden kesilirse SSH'ı yeniden başlatmadan durur ve önceki ayarı geri koyar. İlk kurulumda önceki ayar olmadığı için dosyayı siler.
+   - Kontrol başarısız olursa ya da script kontrol bitmeden kesilirse SSH'a ve güvenlik duvarına dokunmadan durur, önceki ayar dosyalarını geri koyar. İlk kurulumda önceki ayar olmadığı için SSH dosyasını siler.
    - nftables ile kendi tablosunu (`inet host_filter`) kurar: gelen her şey kapalı, sadece SSH portu, verdiğin portlar, ping ve kurulu bağlantılar açık.
    - `flush ruleset` kullanmaz ve nftables servisi durdurulunca sadece kendi tablosunu siler. Böylece Docker'ın kuralları bozulmaz.
 3. Yeni portla yönetici kullanıcı olarak girebildiğini doğrular, `~/.ssh/config`'e `Host <ad>` bloğu (`User <kullanıcı>`) ekler. Aynı isimde blok varsa dokunmaz, uyarır.
@@ -112,19 +112,20 @@ ve içine `yonetici ALL=(ALL) NOPASSWD: ALL` yaz. Önerilmez.
 
 ### Kilitlenmeye karşı geri alma
 
-Sunucu ayarları değiştirdikten sonra 180 saniyelik bir geri alma zamanlayıcısı kurulur. Script yeni portla yönetici kullanıcı olarak girip zamanlayıcıyı `sudo` ile iptal eder. Giremezse sunucu 3 dakika sonra kendiliğinden:
+Sunucu ayarları değiştirdikten sonra 180 saniyelik bir geri alma zamanlayıcısı kurulur. Script yeni portla yönetici kullanıcı olarak girip zamanlayıcıyı `sudo` ile iptal eder. Giremezse sunucu 3 dakika sonra kendiliğinden script başlamadan önceki haline döner ve SSH'ı yeniden başlatır:
 
-- SSH sıkılaştırma dosyasını siler (root girişi de geri açılır),
-- güvenlik duvarı tablosunu kaldırır,
-- SSH'ı yeniden başlatır.
+| | SSH | Güvenlik duvarı | Nasıl girersin |
+| --- | --- | --- | --- |
+| İlk kurulum | Debian varsayılanı: sıkılaştırma dosyası silinir, root ve şifreyle giriş geri açılır | Kaldırılır | 22. porttan root olarak anahtarla (`ssh -i ~/.ssh/<ad>_ed25519 root@<ip>`) |
+| Daha önce kurulmuş sunucu | Önceki ayar, önceki port | Önceki kurallar | Her zamanki gibi (`ssh <ad>`) |
 
-Sonra Debian varsayılanına dönülür: 22. porttan root olarak anahtarla girebilirsin (`ssh -i ~/.ssh/<ad>_ed25519 root@<ip>`). Yönetici kullanıcı silinmez.
+Yönetici kullanıcı silinmez. Önceki güvenlik duvarı kuralları yüklenemezse duvar kaldırılır ki dışarıda kalma; SSH yine sıkılaştırılmış kalır.
 
-Daha önce kurulmuş bir sunucuda da önceki ayarlara değil Debian varsayılanına dönülür: şifreyle giriş açılır, güvenlik duvarı kapanır. Böyle olursa scripti hemen yeniden çalıştır ("Şu anki SSH portu": `22`).
+Süre dolmadan script tekrar çalıştırılırsa durur ve beklemeni ister: henüz doğrulanmamış ayar, geri dönülecek ayar olarak saklanmasın.
 
 ### Sonradan port açmak
 
-Scripti aynı kısa adla ve aynı kullanıcı adıyla tekrar çalıştır: "Şu anki SSH portu"na mevcut portu (ör. `2222`), "Yeni SSH portu"na da aynı portu ver, port listelerini güncel haliyle yaz. Root girişi kapalı olduğu için script yönetici kullanıcıyla bağlanır ve `sudo` şifreni sorar. Geri alma güvencesi yine çalışır.
+Scripti aynı kısa adla ve aynı kullanıcı adıyla tekrar çalıştır: "Şu anki SSH portu"na mevcut portu (ör. `2222`), "Yeni SSH portu"na da aynı portu ver, port listelerini güncel haliyle yaz. Root girişi kapalı olduğu için script yönetici kullanıcıyla bağlanır ve `sudo` şifreni sorar. Geri alma güvencesi yine çalışır: giriş doğrulanmazsa önceki port ve kurallar geri gelir.
 
 ### Docker
 
@@ -242,5 +243,6 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
 - Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali, root girişi kapalıyken tekrar çalıştırma, makine adı ve gece yeniden başlatmanın açılıp kapanması systemd çalışan bir Ubuntu 26.04 konteynerinde baştan sona denendi (Debian paket deposuna erişim olmadığı için Debian yerine). Bellek ve Docker adımları bu denemede atlandı.
 - Kurulu sunucuda SSH kontrolünün başarısız olması aynı konteynerde denendi: önceki ayar bayt bayt ve izinleriyle geri geldi, SSH yeniden başlatılınca eski porttan girilebildi. Kontrol sırasında bağlantının kopması ve Ctrl+C de denendi.
+- Geri alma zamanlayıcısı aynı konteynerde gerçekten beklenerek denendi: ilk kurulumda Debian varsayılanına, kurulu sunucuda (port değişikliği dahil) önceki SSH ve güvenlik duvarı ayarına döndü, başka nftables tablolarına dokunmadı.
 - `cloud-init` ile açılışta makine adının ve `/etc/hosts` satırının, sağlayıcı panelinde ad değişse bile korunduğu denendi (NoCloud ile).
 - Gerçek bir Debian 13 sunucusunda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
