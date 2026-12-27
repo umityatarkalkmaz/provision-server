@@ -246,3 +246,7 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 - Geri alma zamanlayıcısı aynı konteynerde gerçekten beklenerek denendi: ilk kurulumda Debian varsayılanına, kurulu sunucuda (port değişikliği dahil) önceki SSH ve güvenlik duvarı ayarına döndü, başka nftables tablolarına dokunmadı.
 - `cloud-init` ile açılışta makine adının ve `/etc/hosts` satırının, sağlayıcı panelinde ad değişse bile korunduğu denendi (NoCloud ile).
 - Gerçek bir Debian 13 sunucusunda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
+
+## Lisans
+
+[MIT](LICENSE). Kullanabilir, değiştirebilir ve dağıtabilirsin; telif satırını ve lisans metnini koru. Garanti verilmez.
