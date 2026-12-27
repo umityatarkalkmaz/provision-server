@@ -54,7 +54,7 @@ disable_legacy_docker_list() {
   log_step "Eski ${LEGACY_LIST_PATH} dosyası ${LEGACY_LIST_PATH}.bak olarak kenara alındı"
 }
 
-# Minimal imajlarda (ör. DeHost Debian 13) curl ve gnupg kurulu gelmez.
+# Bazı sağlayıcıların minimal Debian 13 imajında curl ve gnupg kurulu gelmez.
 install_prerequisites() {
   apt-get update -q </dev/null
   apt-get install "${APT_OPTIONS[@]}" ca-certificates curl gnupg </dev/null

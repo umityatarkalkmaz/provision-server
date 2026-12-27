@@ -3,10 +3,13 @@
 # SSH sıkılaştırma (root girişi kapalı) ve güvenlik duvarı. İsterse post-install.sh ve aliasları da kurar.
 # Kendi Linux bilgisayarında çalışır.
 set -euo pipefail
+# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "yonetici" bile geçersiz sayılır.
+export LC_ALL=C.UTF-8
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SCRIPT_DIR
 readonly ROLLBACK_SECONDS=180
+readonly AUTO_REBOOT_TIME=04:00
 # Aliasların durduğu repo. Bu bilgisayarda indirilir, sunucuya sadece dosyalar gider.
 # Kendi reponu kullanmak için: DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.sh
 readonly DOTFILES_REPO=${DOTFILES_REPO:-https://github.com/umityatarkalkmaz/dotfiles.git}
@@ -46,6 +49,15 @@ validate_port_list() {
 
 validate_username() {
   [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$1" != root ]]
+}
+
+# Kısa addan geçerli bir makine adı türetir: "Oyun_1" -> "oyun-1".
+# Harf kalmazsa boş döner; sadece rakamdan oluşan ad IP adresi sanılabilir.
+build_hostname() {
+  local name
+  name=$(printf '%s' "$1" | tr 'A-Z_' 'a-z-' | cut -c1-63 | sed -E 's/^-+//; s/-+$//')
+  [[ "$name" == *[a-z]* ]] || return 0
+  printf '%s' "$name"
 }
 
 # Virgüllü port listelerini birleştirir, tekrarları atar: "22,80" "80" -> "22,80"
@@ -160,7 +172,7 @@ verify_new_login() {
        'sudo -n /usr/bin/systemctl stop harden-rollback.timer'; then
     echo "==> Bağlantı tamam, geri alma iptal edildi"
   else
-    exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu kendini geri alacak; sonra 22. porttan root ile anahtarla girebilirsin."
+    exit_with_error "Yeni portla giremedim. ${ROLLBACK_SECONDS} saniye içinde sunucu önceki ayarlarına dönecek; sonra ${CURRENT_SSH_PORT}. porttan '${INITIAL_LOGIN%@*}' ile anahtarla girebilirsin."
   fi
 }
 
@@ -183,9 +195,19 @@ CFG
 }
 
 run_post_install() {
+  local auto_reboot=off arguments
+  if confirm_step "Güncelleme gerektirirse sunucu gece (${AUTO_REBOOT_TIME}) kendiliğinden yeniden başlasın mı? Oyun sunucusunda oyuncuları düşürür" "h"; then
+    auto_reboot=$AUTO_REBOOT_TIME
+  fi
+  arguments="--auto-reboot ${auto_reboot}"
+  if [[ -n "$SERVER_HOSTNAME" ]]; then
+    arguments+=" --hostname ${SERVER_HOSTNAME}"
+  else
+    echo "Uyarı: '${SERVER_ALIAS}' kısa adından geçerli bir makine adı çıkmıyor, sunucunun adı değiştirilmeyecek." >&2
+  fi
   echo "==> Kurulum sonrası script çalıştırılıyor. SUDO ŞİFRESİ sorulabilir (yönetici kullanıcının şifresi)."
   copy_files_to_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "${SCRIPT_DIR}/post-install.sh"
-  run_on_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" 'sudo bash post-install.sh'
+  run_on_server "$ADMIN_LOGIN" "$NEW_SSH_PORT" "sudo bash post-install.sh ${arguments}"
 }
 
 install_dotfiles() {
@@ -214,8 +236,8 @@ install_docker() {
 }
 
 confirm_step() {
-  local answer
-  answer=$(prompt_value "$1 (e/h)" "e")
+  local question=$1 default=${2:-e} answer
+  answer=$(prompt_value "${question} (e/h)" "$default")
   [[ "${answer,,}" == e* ]]
 }
 
@@ -240,6 +262,7 @@ validate_port_list "$OPEN_TCP" || exit_with_error "TCP port listesi geçersiz."
 validate_port_list "$OPEN_UDP" || exit_with_error "UDP port listesi geçersiz."
 
 KEY_PATH="$HOME/.ssh/${SERVER_ALIAS}_ed25519"
+SERVER_HOSTNAME=$(build_hostname "$SERVER_ALIAS")
 TCP_PORTS=$(build_port_set "$NEW_SSH_PORT" "$OPEN_TCP")
 UDP_PORTS=$(build_port_set "$OPEN_UDP")
 ADMIN_LOGIN="${ADMIN_USER}@${SERVER_IP}"
@@ -258,18 +281,20 @@ check_host_key "root@${SERVER_IP}" "$CURRENT_SSH_PORT" || exit 1
 check_new_port_host_key || exit 1
 
 # İlk kurulumda root ile girilir; root girişi zaten kapalıysa yönetici kullanıcı ve sudo ile.
-if can_login "root@${SERVER_IP}" "$CURRENT_SSH_PORT"; then
-  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
+INITIAL_LOGIN="root@${SERVER_IP}"
+if can_login "$INITIAL_LOGIN" "$CURRENT_SSH_PORT"; then
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" ""
 elif can_login "$ADMIN_LOGIN" "$CURRENT_SSH_PORT"; then
   echo "==> Root girişi kapalı, '${ADMIN_USER}' ile devam ediliyor. SUDO ŞİFRESİ soruluyor (yönetici kullanıcının şifresi)."
-  harden_server "$ADMIN_LOGIN" "$CURRENT_SSH_PORT" "sudo "
+  INITIAL_LOGIN=$ADMIN_LOGIN
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" "sudo "
 else
   echo "==> Anahtar root'a kopyalanıyor. ROOT ŞİFRESİ soruluyor (sağlayıcının verdiği sunucu şifresi, anahtar şifresi değil)."
   # -f: anahtarı denemeden doğrudan kopyalar, anahtar şifresi sorulmaz. Sadece şifreyle bağlanılır.
   ssh-copy-id -f -i "${KEY_PATH}.pub" -p "$CURRENT_SSH_PORT" \
     -o StrictHostKeyChecking=accept-new -o PubkeyAuthentication=no \
-    -o PreferredAuthentications=password,keyboard-interactive "root@${SERVER_IP}"
-  harden_server "root@${SERVER_IP}" "$CURRENT_SSH_PORT" ""
+    -o PreferredAuthentications=password,keyboard-interactive "$INITIAL_LOGIN"
+  harden_server "$INITIAL_LOGIN" "$CURRENT_SSH_PORT" ""
 fi
 
 verify_new_login

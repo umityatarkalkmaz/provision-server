@@ -8,6 +8,11 @@ readonly HARDENING_CONF=/etc/ssh/sshd_config.d/10-hardening.conf
 readonly SUDOERS_RULE=/etc/sudoers.d/90-provision-rollback
 readonly NFT_CONF=/etc/nftables.conf
 readonly NFT_OVERRIDE=/etc/systemd/system/nftables.service.d/10-keep-other-tables.conf
+# Yeniden başlatmada silinir, her çalıştırmada baştan yazılır.
+readonly BACKUP_DIR=/run/harden-rollback
+readonly SSH_BACKUP=${BACKUP_DIR}/ssh.conf
+readonly NFT_BACKUP=${BACKUP_DIR}/nftables.conf
+readonly ROLLBACK_SCRIPT=${BACKUP_DIR}/rollback.sh
 
 exit_with_error() { printf 'Hata: %s\n' "$1" >&2; exit 1; }
 log_step() { printf '==> %s\n' "$1"; }
@@ -84,6 +89,51 @@ allow_rollback_cancel() {
   rm -f "$temp_file"
 }
 
+# Önceki çalıştırma daha doğrulanmadıysa şu anki ayar güvenilir bir dönüş noktası değildir.
+check_pending_rollback() {
+  if systemctl is-active --quiet harden-rollback.timer harden-rollback.service; then
+    exit_with_error "Önceki çalıştırmanın geri alma süresi dolmadı. Birkaç dakika bekleyip tekrar çalıştır."
+  fi
+}
+
+# Geri almanın döneceği ayarları saklar. İlk kurulumda saklanacak ayar yoktur, Debian varsayılanına dönülür.
+back_up_config_files() {
+  rm -rf "$BACKUP_DIR"
+  install -d -m 700 "$BACKUP_DIR"
+  [[ -f "$HARDENING_CONF" ]] || return 0
+  cp -p "$HARDENING_CONF" "$SSH_BACKUP"
+  if [[ -f "$NFT_CONF" ]] && nft list table inet host_filter >/dev/null 2>&1; then
+    cp -p "$NFT_CONF" "$NFT_BACKUP"
+  fi
+}
+
+restore_config_files() {
+  if [[ -f "$SSH_BACKUP" ]]; then
+    cp -p "$SSH_BACKUP" "$HARDENING_CONF"
+  else
+    rm -f "$HARDENING_CONF"
+  fi
+  [[ ! -f "$NFT_BACKUP" ]] || cp -p "$NFT_BACKUP" "$NFT_CONF"
+}
+
+# Zamanlayıcı kurulmadan script durursa çalışır. SSH ve güvenlik duvarı henüz yenilenmediği için dosyalar yeter.
+# Kurulu sunucuda SSH dosyasını silmek yetmez: SSH 22'ye döner, duvar ise sadece eski portu açık tutar.
+abort_changes() {
+  restore_config_files
+  [[ ! -f "$SSH_BACKUP" ]] || log_step "Önceki ayarlar geri kondu"
+}
+
+# Zamanlayıcı süresi dolunca çalışır.
+roll_back_changes() {
+  restore_config_files
+  # Önceki kurallar yoksa ya da yüklenemezse duvarı kaldır: açık kalması dışarıda kalmaktan iyidir.
+  if ! [[ -f "$NFT_BACKUP" ]] || ! nft -f "$NFT_CONF"; then
+    nft delete table inet host_filter
+    systemctl disable nftables
+  fi
+  systemctl restart ssh
+}
+
 write_ssh_hardening() {
   local effective_config
   mkdir -p /etc/ssh/sshd_config.d
@@ -95,17 +145,12 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 MaxAuthTries 3
 CONF
-  # Geçersizse dosyayı geri al: bir sonraki ssh yeniden başlatmasında kilitlemesin.
-  sshd -t || reject_ssh_hardening "sshd ayarı geçersiz."
+  sshd -t || exit_with_error "sshd ayarı geçersiz."
   effective_config=$(sshd -T)
-  grep -qx "port ${SSH_PORT}" <<< "$effective_config" || reject_ssh_hardening "sshd yeni portu almadı."
-  grep -qx "passwordauthentication no" <<< "$effective_config" || reject_ssh_hardening "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)."
-  grep -qx "permitrootlogin no" <<< "$effective_config" || reject_ssh_hardening "Root girişi kapanmadı (başka bir ayar dosyası eziyor)."
-}
-
-reject_ssh_hardening() {
-  rm -f "$HARDENING_CONF"
-  exit_with_error "$1"
+  grep -qx "port ${SSH_PORT}" <<< "$effective_config" || exit_with_error "sshd yeni portu almadı."
+  grep -qx "passwordauthentication no" <<< "$effective_config" || exit_with_error "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)."
+  grep -qx "kbdinteractiveauthentication no" <<< "$effective_config" || exit_with_error "Soru-cevaplı şifre girişi kapanmadı (başka bir ayar dosyası eziyor)."
+  grep -qx "permitrootlogin no" <<< "$effective_config" || exit_with_error "Root girişi kapanmadı (başka bir ayar dosyası eziyor)."
 }
 
 # flush ruleset yok: sadece kendi tablomuz yeniden kurulur, Docker'ın kuralları kalır.
@@ -151,12 +196,19 @@ use_ssh_service() {
   fi
 }
 
-# Geri alma: Debian varsayılanına döner (22. port, root anahtarla girebilir).
+# Geri alma: script başlamadan önceki ayarlara döner. İlk kurulumda bu Debian varsayılanıdır
+# (22. port, root anahtarla girebilir). Bu script sunucudan silineceği için gereken fonksiyonlar ayrı dosyaya yazılır.
 schedule_rollback() {
   systemctl stop harden-rollback.timer 2>/dev/null || true
   systemctl reset-failed harden-rollback.service harden-rollback.timer 2>/dev/null || true
-  systemd-run --quiet --collect --unit=harden-rollback --on-active="$ROLLBACK_SECONDS" /bin/sh -c \
-    "rm -f ${HARDENING_CONF}; nft delete table inet host_filter; systemctl disable nftables; systemctl restart ssh"
+  {
+    declare -p HARDENING_CONF NFT_CONF SSH_BACKUP NFT_BACKUP
+    declare -f restore_config_files roll_back_changes
+    echo roll_back_changes
+  } > "$ROLLBACK_SCRIPT"
+  # AccuracySec verilmezse systemd geri almayı bir dakikaya kadar geciktirebilir.
+  systemd-run --quiet --collect --unit=harden-rollback --on-active="$ROLLBACK_SECONDS" \
+    --timer-property=AccuracySec=1s /bin/bash "$ROLLBACK_SCRIPT"
 }
 
 apply_changes() {
@@ -167,15 +219,20 @@ apply_changes() {
 
 main() {
   validate_arguments "$@"
+  check_pending_rollback
   install_packages
   create_admin_user
   install_admin_key
   set_admin_password
   allow_rollback_cancel
+  back_up_config_files
+  # Zamanlayıcı kurulana kadar script hangi nedenle durursa dursun denenmemiş ayar yerinde kalmasın.
+  trap abort_changes EXIT
   write_ssh_hardening
   write_firewall
   use_ssh_service
   schedule_rollback
+  trap - EXIT
   apply_changes
   log_step "Ayarlar uygulandı; ${ROLLBACK_SECONDS} saniye içinde doğrulanmazsa geri alınacak"
 }
