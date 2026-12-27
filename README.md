@@ -89,6 +89,7 @@ Anahtar şifresi yanlışsa script sunucuya hiç dokunmadan durur.
    - Yönetici kullanıcıyı açar, `sudo` grubuna ekler ve anahtarını onun `~/.ssh/authorized_keys` dosyasına koyar (klasör 700, dosya 600).
    - Kullanıcının şifresi yoksa senden bir kez ister (`passwd`). Bu şifre sadece `sudo` içindir, SSH girişi yine anahtarla. Şifre hiçbir yere yazılmaz.
    - SSH'ı yeni porta taşır, şifreyle girişi (soru-cevaplı `KbdInteractive` dahil) kapatır ve root girişini tamamen kapatır (`PermitRootLogin no`, `/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
+   - Kontrol başarısız olursa ya da script kontrol bitmeden kesilirse SSH'ı yeniden başlatmadan durur ve önceki ayarı geri koyar. İlk kurulumda önceki ayar olmadığı için dosyayı siler.
    - nftables ile kendi tablosunu (`inet host_filter`) kurar: gelen her şey kapalı, sadece SSH portu, verdiğin portlar, ping ve kurulu bağlantılar açık.
    - `flush ruleset` kullanmaz ve nftables servisi durdurulunca sadece kendi tablosunu siler. Böylece Docker'ın kuralları bozulmaz.
 3. Yeni portla yönetici kullanıcı olarak girebildiğini doğrular, `~/.ssh/config`'e `Host <ad>` bloğu (`User <kullanıcı>`) ekler. Aynı isimde blok varsa dokunmaz, uyarır.
@@ -114,6 +115,8 @@ Sunucu ayarları değiştirdikten sonra 180 saniyelik bir geri alma zamanlayıc�
 - SSH'ı yeniden başlatır.
 
 Sonra Debian varsayılanına dönülür: 22. porttan root olarak anahtarla girebilirsin (`ssh -i ~/.ssh/<ad>_ed25519 root@<ip>`). Yönetici kullanıcı silinmez.
+
+Daha önce kurulmuş bir sunucuda da önceki ayarlara değil Debian varsayılanına dönülür: şifreyle giriş açılır, güvenlik duvarı kapanır. Böyle olursa scripti hemen yeniden çalıştır ("Şu anki SSH portu": `22`).
 
 ### Sonradan port açmak
 
@@ -222,5 +225,6 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 - IP, port ve kullanıcı adı doğrulamaları (enjeksiyon denemeleri dahil), sudoers kuralı (`visudo -c`), port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
 - Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali, root girişi kapalıyken tekrar çalıştırma, makine adı ve gece yeniden başlatmanın açılıp kapanması systemd çalışan bir Ubuntu 26.04 konteynerinde baştan sona denendi (Debian paket deposuna erişim olmadığı için Debian yerine). Bellek ve Docker adımları bu denemede atlandı.
+- Kurulu sunucuda SSH kontrolünün başarısız olması aynı konteynerde denendi: önceki ayar bayt bayt ve izinleriyle geri geldi, SSH yeniden başlatılınca eski porttan girilebildi. Kontrol sırasında bağlantının kopması ve Ctrl+C de denendi.
 - `cloud-init` ile açılışta makine adının ve `/etc/hosts` satırının, sağlayıcı panelinde ad değişse bile korunduğu denendi (NoCloud ile).
 - Gerçek bir Debian 13 sunucusunda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.

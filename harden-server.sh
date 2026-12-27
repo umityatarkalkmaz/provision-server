@@ -5,6 +5,8 @@
 set -euo pipefail
 
 readonly HARDENING_CONF=/etc/ssh/sshd_config.d/10-hardening.conf
+# .conf ile bitmediği için sshd bu yedeği okumaz.
+readonly HARDENING_BACKUP=${HARDENING_CONF}.previous
 readonly SUDOERS_RULE=/etc/sudoers.d/90-provision-rollback
 readonly NFT_CONF=/etc/nftables.conf
 readonly NFT_OVERRIDE=/etc/systemd/system/nftables.service.d/10-keep-other-tables.conf
@@ -84,9 +86,29 @@ allow_rollback_cancel() {
   rm -f "$temp_file"
 }
 
+# Çalışan ayar yedeklenir. Kurulu sunucuda dosyayı silmek yetmez: SSH 22'ye döner,
+# güvenlik duvarı ise eski portu açık tuttuğu için sunucuya girilemez.
+back_up_ssh_hardening() {
+  rm -f "$HARDENING_BACKUP"
+  [[ ! -f "$HARDENING_CONF" ]] || cp -p "$HARDENING_CONF" "$HARDENING_BACKUP"
+}
+
+# Önceki ayarı geri koyar; ilk kurulumda önceki ayar olmadığı için dosyayı siler.
+restore_ssh_hardening() {
+  if [[ -f "$HARDENING_BACKUP" ]]; then
+    mv -f "$HARDENING_BACKUP" "$HARDENING_CONF"
+    log_step "Önceki SSH ayarı geri kondu"
+  else
+    rm -f "$HARDENING_CONF"
+  fi
+}
+
 write_ssh_hardening() {
   local effective_config
   mkdir -p /etc/ssh/sshd_config.d
+  back_up_ssh_hardening
+  # Kontroller bitmeden script hangi nedenle durursa dursun denenmemiş ayar yerinde kalmasın.
+  trap restore_ssh_hardening EXIT
   cat > "$HARDENING_CONF" <<CONF
 Port ${SSH_PORT}
 PubkeyAuthentication yes
@@ -95,18 +117,14 @@ KbdInteractiveAuthentication no
 PermitRootLogin no
 MaxAuthTries 3
 CONF
-  # Geçersizse dosyayı geri al: bir sonraki ssh yeniden başlatmasında kilitlemesin.
-  sshd -t || reject_ssh_hardening "sshd ayarı geçersiz."
+  sshd -t || exit_with_error "sshd ayarı geçersiz."
   effective_config=$(sshd -T)
-  grep -qx "port ${SSH_PORT}" <<< "$effective_config" || reject_ssh_hardening "sshd yeni portu almadı."
-  grep -qx "passwordauthentication no" <<< "$effective_config" || reject_ssh_hardening "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)."
-  grep -qx "kbdinteractiveauthentication no" <<< "$effective_config" || reject_ssh_hardening "Soru-cevaplı şifre girişi kapanmadı (başka bir ayar dosyası eziyor)."
-  grep -qx "permitrootlogin no" <<< "$effective_config" || reject_ssh_hardening "Root girişi kapanmadı (başka bir ayar dosyası eziyor)."
-}
-
-reject_ssh_hardening() {
-  rm -f "$HARDENING_CONF"
-  exit_with_error "$1"
+  grep -qx "port ${SSH_PORT}" <<< "$effective_config" || exit_with_error "sshd yeni portu almadı."
+  grep -qx "passwordauthentication no" <<< "$effective_config" || exit_with_error "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)."
+  grep -qx "kbdinteractiveauthentication no" <<< "$effective_config" || exit_with_error "Soru-cevaplı şifre girişi kapanmadı (başka bir ayar dosyası eziyor)."
+  grep -qx "permitrootlogin no" <<< "$effective_config" || exit_with_error "Root girişi kapanmadı (başka bir ayar dosyası eziyor)."
+  trap - EXIT
+  rm -f "$HARDENING_BACKUP"
 }
 
 # flush ruleset yok: sadece kendi tablomuz yeniden kurulur, Docker'ın kuralları kalır.
