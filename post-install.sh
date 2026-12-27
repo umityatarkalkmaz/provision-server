@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# post-install.sh: sistem güncellemesi, RAM'e göre zram ya da swap dosyası,
+# post-install.sh: makine adı, sistem güncellemesi, RAM'e göre zram ya da swap dosyası,
 # vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri ve saat dilimi.
 # Sunucuda root olarak çalışır. Tekrar çalıştırmak güvenlidir.
+# Kullanım: post-install.sh [--hostname <ad>] [--auto-reboot <SS:DD|off>]
+# Verilmeyen seçeneğin ayarına dokunulmaz.
 set -euo pipefail
+# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "umit" bile geçersiz sayılır.
+export LC_ALL=C.UTF-8
 
 readonly ZRAM_MIN_RAM_MIB=3500   # Bunun altı "düşük RAM" sayılır (4 GB'lık VDS zram alır)
 readonly ZRAM_MAX_MIB=8192       # zram boyutu: RAM'in yarısı, en fazla 8 GiB
@@ -11,6 +15,9 @@ readonly SWAPFILE_PATH=/swapfile
 readonly ZRAM_CONF=/etc/systemd/zram-generator.conf
 readonly SYSCTL_CONF=/etc/sysctl.d/90-memory.conf
 readonly AUTO_UPGRADES_CONF=/etc/apt/apt.conf.d/20auto-upgrades
+readonly AUTO_REBOOT_CONF=/etc/apt/apt.conf.d/52provision-auto-reboot
+readonly CLOUD_CONF_DIR=/etc/cloud/cloud.cfg.d
+readonly CLOUD_HOSTS_TEMPLATE=/etc/cloud/templates/hosts.debian.tmpl
 readonly TIMEZONE=Europe/Istanbul
 readonly BASE_PACKAGES=(vim sudo fastfetch)
 readonly VIM_PATH=/usr/bin/vim.basic
@@ -33,6 +40,26 @@ write_file_if_changed() {
   fi
   install -m 644 "$temp_file" "$path"
   rm -f "$temp_file"
+}
+
+parse_arguments() {
+  NEW_HOSTNAME="" AUTO_REBOOT=""
+  while (( $# > 0 )); do
+    case $1 in
+      --hostname)
+        NEW_HOSTNAME=${2:-}
+        if ! [[ "$NEW_HOSTNAME" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ && "$NEW_HOSTNAME" == *[a-z]* ]]; then
+          exit_with_error "Makine adı küçük harf, rakam ve - içerebilir; en az bir harf olmalı, - ile başlayıp bitemez."
+        fi
+        ;;
+      --auto-reboot)
+        AUTO_REBOOT=${2:-}
+        [[ "$AUTO_REBOOT" =~ ^(off|([01][0-9]|2[0-3]):[0-5][0-9])$ ]] || exit_with_error "--auto-reboot için saat (ör. 04:00) ya da off ver."
+        ;;
+      *) exit_with_error "Bilinmeyen seçenek: $1" ;;
+    esac
+    shift 2
+  done
 }
 
 check_environment() {
@@ -151,6 +178,20 @@ configure_memory() {
   fi
 }
 
+set_server_hostname() {
+  local current_name
+  [[ -n "$NEW_HOSTNAME" ]] || return 0
+  # cloud-init olan imajlarda ad, sağlayıcı panelindeki ada geri dönmesin.
+  if [[ -d "$CLOUD_CONF_DIR" ]]; then
+    write_file_if_changed "${CLOUD_CONF_DIR}/99-provision-hostname.cfg" <<<'preserve_hostname: true' || true
+  fi
+  # Ad zaten "conan" ya da "conan.ornek.com" ise dokunma.
+  current_name=$(hostnamectl hostname --static)
+  [[ "${current_name%%.*}" == "$NEW_HOSTNAME" ]] && return 0
+  log_step "Makine adı '${NEW_HOSTNAME}' yapılıyor (önceki: ${current_name:-yok})"
+  hostnamectl hostname "$NEW_HOSTNAME"
+}
+
 # Bazı sağlayıcı imajlarında /etc/hosts makine adını içermez; sudo her seferinde
 # "unable to resolve host" der. Ad çözülemiyorsa Debian'ın 127.0.1.1 satırı eklenir.
 add_hostname_to_hosts() {
@@ -166,6 +207,10 @@ add_hostname_to_hosts() {
   [[ "$short_name" != "$full_name" ]] && entry+=" ${short_name}"
   log_step "Makine adı /etc/hosts'a ekleniyor (${full_name})"
   printf '%s\n' "$entry" >> /etc/hosts
+  # cloud-init bazı sağlayıcılarda /etc/hosts'u her açılışta bu şablondan yeniden yazar.
+  if [[ -f "$CLOUD_HOSTS_TEMPLATE" ]] && ! grep -qxF "$entry" "$CLOUD_HOSTS_TEMPLATE"; then
+    printf '%s\n' "$entry" >> "$CLOUD_HOSTS_TEMPLATE"
+  fi
 }
 
 update_package_lists() {
@@ -205,6 +250,28 @@ APT::Periodic::Unattended-Upgrade "1";
 EOF
 }
 
+# Kapalıyken çekirdek yaması kurulur ama sunucu yeniden başlatılana kadar etkili olmaz.
+configure_auto_reboot() {
+  case $AUTO_REBOOT in
+    "") return 0 ;;
+    off)
+      log_step "Otomatik yeniden başlatma kapalı"
+      if [[ -f "$AUTO_REBOOT_CONF" ]]; then
+        rm -f "$AUTO_REBOOT_CONF"
+        # Açıkken planlanmış ve henüz olmamış yeniden başlatma da iptal edilir.
+        shutdown -c
+      fi
+      ;;
+    *)
+      log_step "Otomatik yeniden başlatma açık: güncelleme gerektirirse saat ${AUTO_REBOOT}"
+      write_file_if_changed "$AUTO_REBOOT_CONF" <<EOF || true
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "${AUTO_REBOOT}";
+EOF
+      ;;
+  esac
+}
+
 set_timezone() {
   if [[ "$(timedatectl show -p Timezone --value)" != "$TIMEZONE" ]]; then
     log_step "Saat dilimi ${TIMEZONE} yapılıyor"
@@ -222,14 +289,18 @@ show_summary() {
 }
 
 main() {
+  parse_arguments "$@"
   check_environment
+  set_server_hostname
   add_hostname_to_hosts
   update_package_lists
   configure_memory
+  # Yükseltmeden önce: "yeniden başlatma gerekli" işaretini çekirdek kurulurken bu paket koyar.
+  configure_security_updates
   upgrade_packages
   install_base_tools
   set_default_editor
-  configure_security_updates
+  configure_auto_reboot
   set_timezone
   show_summary
   echo "Bitti."

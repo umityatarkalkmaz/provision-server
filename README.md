@@ -7,7 +7,7 @@ Yeni Debian 13 VDS'leri tek seferde hazırlamak için scriptler. Her yeni sunucu
 | `provision-server.sh` | Kendi Linux bilgisayarında | SSH anahtarı, sudo yetkili yönetici kullanıcı, SSH sıkılaştırma (root girişi kapalı), güvenlik duvarı, `~/.ssh/config` kaydı. Sonunda istersen `post-install.sh`'yi çalıştırır ve aliasları kurar. |
 | `harden-server.sh` | Sunucuda, root olarak | `provision-server.sh` bunu sunucuya kopyalayıp çalıştırır, elle çalıştırman gerekmez. Kullanıcıyı, SSH ayarını, güvenlik duvarını ve geri alma zamanlayıcısını kurar. |
 | `install-docker.sh` | Sunucuda, root olarak (`sudo` ile) | İstersen Docker'ı resmi Docker deposundan kurar (Engine, CLI, containerd, Buildx, Compose) ve yönetici kullanıcıyı `docker` grubuna ekler. |
-| `post-install.sh` | Sunucuda, root olarak (`sudo` ile) | Sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
+| `post-install.sh` | Sunucuda, root olarak (`sudo` ile) | Makine adı, sistem güncellemesi, RAM'e göre zram ya da swap dosyası, vim (varsayılan editör), sudo, fastfetch, otomatik güvenlik güncellemeleri, saat dilimi. |
 
 ## Kullanım sırası
 
@@ -22,7 +22,8 @@ chmod +x provision-server.sh harden-server.sh install-docker.sh post-install.sh
 ```
 
 3. Script sonunda üç soru sorar:
-   - "Kurulum sonrası script çalışsın mı?": `e` dersen `post-install.sh` sunucuya kopyalanır, çalıştırılır ve silinir.
+   - "Kurulum sonrası script çalışsın mı?": `e` dersen `post-install.sh` sunucuya kopyalanır, çalıştırılır ve silinir. Önce bir soru daha gelir:
+     - "Güncelleme gerektirirse sunucu gece kendiliğinden yeniden başlasın mı?": Varsayılan `h`. Oyun sunucusunda `h` bırak, oyuncuları düşürür (aşağıda).
    - "Docker kurulsun mu?": `e` dersen `install-docker.sh` aynı şekilde çalıştırılır (aşağıda).
    - "Aliaslar kurulsun mu?": `e` dersen aliaslar [dotfiles](https://github.com/umityatarkalkmaz/dotfiles) reposundan kurulur (aşağıda).
 
@@ -36,6 +37,13 @@ scp post-install.sh conan: && ssh -t conan 'sudo bash ~/post-install.sh; rm ~/po
 sudo bash post-install.sh
 ```
 
+Seçenek vermezsen makine adına ve otomatik yeniden başlatma ayarına dokunmaz. İstersen ikisini de ver:
+
+```bash
+sudo bash post-install.sh --hostname conan --auto-reboot 04:00
+sudo bash post-install.sh --auto-reboot off
+```
+
 ## provision-server.sh
 
 ### Sorular
@@ -43,7 +51,7 @@ sudo bash post-install.sh
 | Soru | Açıklama |
 | --- | --- |
 | Sunucu IP | IPv4 adresi |
-| Kısa ad | Sonra `ssh <ad>` ile gireceğin isim. Anahtar `~/.ssh/<ad>_ed25519` olur. |
+| Kısa ad | Sonra `ssh <ad>` ile gireceğin isim. Anahtar `~/.ssh/<ad>_ed25519` olur. `post-install.sh` çalışırsa sunucunun makine adı da bu olur; makine adında geçersiz olanlar düzeltilir (`Oyun_1` → `oyun-1`). |
 | Yönetici kullanıcı adı | Sunucuda açılacak sudo yetkili kullanıcı. Varsayılan bilgisayarındaki kullanıcı adın. Küçük harf, rakam, `_` ve `-`; `root` olamaz. |
 | Şu anki SSH portu | Yeni sunucuda `22`. Daha önce kurulmuş bir sunucuda tekrar çalıştırıyorsan o anki port. |
 | Yeni SSH portu | 1024-65535 arası, varsayılan `2222` |
@@ -80,7 +88,7 @@ Anahtar şifresi yanlışsa script sunucuya hiç dokunmadan durur.
 2. Sunucuda:
    - Yönetici kullanıcıyı açar, `sudo` grubuna ekler ve anahtarını onun `~/.ssh/authorized_keys` dosyasına koyar (klasör 700, dosya 600).
    - Kullanıcının şifresi yoksa senden bir kez ister (`passwd`). Bu şifre sadece `sudo` içindir, SSH girişi yine anahtarla. Şifre hiçbir yere yazılmaz.
-   - SSH'ı yeni porta taşır, şifreyle girişi kapatır ve root girişini tamamen kapatır (`PermitRootLogin no`, `/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
+   - SSH'ı yeni porta taşır, şifreyle girişi (soru-cevaplı `KbdInteractive` dahil) kapatır ve root girişini tamamen kapatır (`PermitRootLogin no`, `/etc/ssh/sshd_config.d/10-hardening.conf`). Ayarın gerçekten geçerli olduğunu `sshd -T` ile kontrol eder.
    - nftables ile kendi tablosunu (`inet host_filter`) kurar: gelen her şey kapalı, sadece SSH portu, verdiğin portlar, ping ve kurulu bağlantılar açık.
    - `flush ruleset` kullanmaz ve nftables servisi durdurulunca sadece kendi tablosunu siler. Böylece Docker'ın kuralları bozulmaz.
 3. Yeni portla yönetici kullanıcı olarak girebildiğini doğrular, `~/.ssh/config`'e `Host <ad>` bloğu (`User <kullanıcı>`) ekler. Aynı isimde blok varsa dokunmaz, uyarır.
@@ -163,20 +171,30 @@ vim post-install.sh
 - `vim`, `sudo` ve `fastfetch` kurulur. `fastfetch` aliaslardaki `cls` için gerekli. `up` `sudo` kullandığı için şifreni sorar.
 - Varsayılan editör vim olur: `editor` alternatifi `vim.basic`'e ayarlanır, `/etc/profile.d/10-editor.sh` ile tüm kullanıcılarda `EDITOR` ve `VISUAL` vim olur, root için `/root/.selected_editor` da yazılır. nano silinmez ama hiçbir şey onu varsayılan olarak açmaz.
 - `apt-get update`, `full-upgrade`, `autoremove` (mevcut ayar dosyaları korunur).
-- `unattended-upgrades` kurulur ve açılır: Debian güvenlik güncellemeleri her gün kendiliğinden gelir. Otomatik yeniden başlatma yok.
+- `unattended-upgrades` kurulur ve açılır: Debian güvenlik güncellemeleri her gün kendiliğinden gelir. Otomatik yeniden başlatma varsayılan olarak kapalıdır (aşağıda).
 - Saat dilimi `Europe/Istanbul` yapılır.
-- Makine adı `/etc/hosts`'ta yoksa `127.0.1.1` satırı eklenir. Yoksa `sudo` her seferinde "unable to resolve host" uyarısı verir (DeHost'un Debian imajında böyle).
-- Sonunda `free -h` ve `swapon --show` özetini gösterir. Güncellemeler yeniden başlatma isterse haber verir, kendisi yeniden başlatmaz.
+- `--hostname` verildiyse makine adı ayarlanır. Ad zaten `conan` ya da `conan.ornek.com` ise dokunulmaz. cloud-init olan imajlarda adın sağlayıcı panelindekine geri dönmemesi için `/etc/cloud/cloud.cfg.d/99-provision-hostname.cfg` yazılır.
+- Makine adı `/etc/hosts`'ta yoksa `127.0.1.1` satırı eklenir. Yoksa `sudo` her seferinde "unable to resolve host" uyarısı verir (DeHost'un Debian imajında böyle). cloud-init `/etc/hosts`'u açılışta yeniden yazabildiği için satır onun şablonuna da eklenir.
+- Sonunda `free -h` ve `swapon --show` özetini gösterir. Güncellemeler yeniden başlatma isterse haber verir, script kendisi yeniden başlatmaz.
+
+### Gece yeniden başlatma
+
+Çekirdek yaması kurulsa bile sunucu yeniden başlayana kadar etkili olmaz. Soruya `e` dersen `/etc/apt/apt.conf.d/52provision-auto-reboot` yazılır: günlük güncelleme sabah çalışır, yeniden başlatma gerekiyorsa bir sonraki 04:00'e planlanır. Gerekmiyorsa sunucu yeniden başlamaz. O saatte SSH'la bağlı olman yeniden başlatmayı durdurmaz.
+
+- Oyun sunucusunda kapalı bırak ve boş bir anda `sudo reboot` çalıştır.
+- Scripti tekrar çalıştırıp `h` dersen (Enter da `h` sayılır) önceki `e` geri alınır, planlanmış yeniden başlatma varsa iptal edilir.
+- Bekleyen bir yeniden başlatma var mı: `ls /var/run/reboot-required; shutdown --show`
+- Saat `provision-server.sh` başındaki `AUTO_REBOOT_TIME` sabitinde.
 
 ### Kurulumu kontrol etmek
 
 Sunucuya `ssh <ad>` ile girip:
 
 ```bash
-whoami; sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication) '; systemctl is-active harden-rollback.timer; sudo swapon --show; editor --version | head -1
+whoami; sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication|kbdinteractiveauthentication) '; hostnamectl hostname; systemctl is-active harden-rollback.timer; sudo swapon --show; editor --version | head -1
 ```
 
-Beklenen: kendi kullanıcı adın, verdiğin port, `permitrootlogin no`, `passwordauthentication no`, zamanlayıcı `inactive`, zram ya da swap satırı ve vim. `swapon` normal kullanıcının PATH'inde olmadığı için `sudo` ile çalışır.
+Beklenen: kendi kullanıcı adın, verdiğin port, `permitrootlogin no`, `passwordauthentication no`, `kbdinteractiveauthentication no`, makine adı, zamanlayıcı `inactive`, zram ya da swap satırı ve vim. `swapon` normal kullanıcının PATH'inde olmadığı için `sudo` ile çalışır.
 
 ## Aliaslar (dotfiles)
 
@@ -198,9 +216,11 @@ DOTFILES_REPO=https://github.com/<kullanıcı>/dotfiles.git ./provision-server.s
 
 ## Test durumu
 
-- Üç script de `bash -n` ve `shellcheck` ile temiz.
+- Scriptler `bash -n` ile temiz. `shellcheck`'in yeni sürümü `| grep -q` kullanan dört eski satırda SC2337 uyarısı verir, başka bulgu yok.
 - Şifreli anahtarın agent'a bir kez yüklenmesi ve known_hosts'taki eski kaydın yakalanması (düz ve hash'li kayıtla) yerel olarak denendi.
 - `install-docker.sh`: anahtar parmak izi kontrolü Docker'ın gerçek anahtarıyla denendi; kurulumun kendisi henüz gerçek sunucuda çalıştırılmadı.
 - IP, port ve kullanıcı adı doğrulamaları (enjeksiyon denemeleri dahil), sudoers kuralı (`visudo -c`), port listesi birleştirme, nftables kural dosyası (`nft -c`) ve "dosya değiştiyse yaz" mantığı ayrı ayrı denendi.
 - Aliasların indirilip `tar` ile aktarılıp kurulması, SSH yerine yerel kabukla denendi.
-- Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali ve root girişi kapalıyken tekrar çalıştırma gerçek sunucuda denenmedi. Gerçek bir sunucuda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.
+- Kullanıcı açma, `passwd` adımı, sudo ile geri alma iptali, root girişi kapalıyken tekrar çalıştırma, makine adı ve gece yeniden başlatmanın açılıp kapanması systemd çalışan bir Ubuntu 26.04 konteynerinde baştan sona denendi (Debian paket deposuna erişim olmadığı için Debian yerine). Bellek ve Docker adımları bu denemede atlandı.
+- `cloud-init` ile açılışta makine adının ve `/etc/hosts` satırının, sağlayıcı panelinde ad değişse bile korunduğu denendi (NoCloud ile).
+- Gerçek bir Debian 13 sunucusunda uçtan uca henüz çalıştırılmadı. İlk kullanımı geri alma güvencesi açıkken yap ve sağlayıcının web konsolunu yedek olarak açık tut.

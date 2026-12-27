@@ -100,6 +100,7 @@ CONF
   effective_config=$(sshd -T)
   grep -qx "port ${SSH_PORT}" <<< "$effective_config" || reject_ssh_hardening "sshd yeni portu almadı."
   grep -qx "passwordauthentication no" <<< "$effective_config" || reject_ssh_hardening "Şifreli giriş kapanmadı (başka bir ayar dosyası eziyor)."
+  grep -qx "kbdinteractiveauthentication no" <<< "$effective_config" || reject_ssh_hardening "Soru-cevaplı şifre girişi kapanmadı (başka bir ayar dosyası eziyor)."
   grep -qx "permitrootlogin no" <<< "$effective_config" || reject_ssh_hardening "Root girişi kapanmadı (başka bir ayar dosyası eziyor)."
 }
 
