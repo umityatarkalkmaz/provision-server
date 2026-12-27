@@ -3,7 +3,7 @@
 # SSH sıkılaştırma (root girişi kapalı) ve güvenlik duvarı. İsterse post-install.sh ve aliasları da kurar.
 # Kendi Linux bilgisayarında çalışır.
 set -euo pipefail
-# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "umit" bile geçersiz sayılır.
+# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "yonetici" bile geçersiz sayılır.
 export LC_ALL=C.UTF-8
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

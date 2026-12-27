@@ -5,7 +5,7 @@
 # Kullanım: post-install.sh [--hostname <ad>] [--auto-reboot <SS:DD|off>]
 # Verilmeyen seçeneğin ayarına dokunulmaz.
 set -euo pipefail
-# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "umit" bile geçersiz sayılır.
+# Türkçe yerelde regex'teki [a-z] "i" harfini kapsamaz, "yonetici" bile geçersiz sayılır.
 export LC_ALL=C.UTF-8
 
 readonly ZRAM_MIN_RAM_MIB=3500   # Bunun altı "düşük RAM" sayılır (4 GB'lık VDS zram alır)
@@ -185,7 +185,7 @@ set_server_hostname() {
   if [[ -d "$CLOUD_CONF_DIR" ]]; then
     write_file_if_changed "${CLOUD_CONF_DIR}/99-provision-hostname.cfg" <<<'preserve_hostname: true' || true
   fi
-  # Ad zaten "conan" ya da "conan.ornek.com" ise dokunma.
+  # Ad zaten "sunucum" ya da "sunucum.ornek.com" ise dokunma.
   current_name=$(hostnamectl hostname --static)
   [[ "${current_name%%.*}" == "$NEW_HOSTNAME" ]] && return 0
   log_step "Makine adı '${NEW_HOSTNAME}' yapılıyor (önceki: ${current_name:-yok})"
